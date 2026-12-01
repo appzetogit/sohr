@@ -49,6 +49,7 @@ const UpdateBankDetails = lazy(() => import("@food/pages/restaurant/UpdateBankDe
 const BusinessVerification = lazy(() => import("@food/pages/restaurant/BusinessVerification"))
 const HotelSpots = lazy(() => import("@food/pages/restaurant/HotelSpots"))
 const GuestOrders = lazy(() => import("@food/pages/restaurant/GuestOrders"))
+const Counter = lazy(() => import("@food/pages/restaurant/Counter"))
 const ZoneSetup = lazy(() => import("@food/pages/restaurant/ZoneSetup"))
 const DiningReservations = lazy(() => import("@food/pages/restaurant/DiningReservations"))
 const RestaurantStatus = lazy(() => import("@food/pages/restaurant/RestaurantStatus"))
@@ -149,6 +150,7 @@ export default function RestaurantRouter() {
           <Route element={<ProtectedRoute requiredRole="restaurant" loginPath="/food/restaurant/login"><BusinessVerification /></ProtectedRoute>} path="business-verification" />
           <Route element={<ProtectedRoute requiredRole="restaurant" loginPath="/food/restaurant/login"><HotelSpots /></ProtectedRoute>} path="hotel-spots" />
           <Route element={<ProtectedRoute requiredRole="restaurant" loginPath="/food/restaurant/login"><GuestOrders /></ProtectedRoute>} path="guest-orders" />
+          <Route element={<ProtectedRoute requiredRole="restaurant" loginPath="/food/restaurant/login"><Counter /></ProtectedRoute>} path="counter" />
           <Route element={<ProtectedRoute requiredRole="restaurant" loginPath="/food/restaurant/login"><DiningReservations /></ProtectedRoute>} path="reservations" />
           <Route element={<ProtectedRoute requiredRole="restaurant" loginPath="/food/restaurant/login"><ZoneSetup /></ProtectedRoute>} path="zone-setup" />
         </Route>

@@ -9,6 +9,16 @@ const foodVariantSchema = new mongoose.Schema(
     { _id: true }
 );
 
+export const NON_VEG_MESSAGE = 'SOHR is a pure veg platform. Non-veg food cannot be added.';
+const isNonVeg = (v) => String(v || '').trim().toLowerCase().replace(/[\s_]/g, '-') === 'non-veg';
+
+/** True when an update (plain object or $set) tries to mark food non-veg. */
+export function updateMakesNonVeg(update) {
+    if (!update || typeof update !== 'object') return false;
+    if (Array.isArray(update)) return update.some(updateMakesNonVeg);
+    return isNonVeg(update.foodType) || isNonVeg(update.$set?.foodType) || isNonVeg(update.$setOnInsert?.foodType);
+}
+
 const foodSchema = new mongoose.Schema(
     {
         restaurantId: { type: mongoose.Schema.Types.ObjectId, ref: 'FoodRestaurant', required: true, index: true },
@@ -37,7 +47,14 @@ const foodSchema = new mongoose.Schema(
          * `image` rather than assuming this is populated.
          */
         images: { type: [String], default: [] },
-        foodType: { type: String, enum: ['Veg', 'Non-Veg'], default: 'Non-Veg' },
+        // SOHR is pure veg: 'Non-Veg' stays in the enum only so old reads don't fail;
+        // every write of it is refused below.
+        foodType: {
+            type: String,
+            enum: ['Veg', 'Non-Veg'],
+            default: 'Veg',
+            validate: { validator: (v) => !isNonVeg(v), message: NON_VEG_MESSAGE }
+        },
         isAvailable: { type: Boolean, default: true, index: true },
         /** Running average of per-dish ratings left by customers. */
         rating: { type: Number, default: 0, min: 0, max: 5 },
@@ -67,5 +84,16 @@ foodSchema.index({ restaurantId: 1, createdAt: -1 });
 foodSchema.index({ approvalStatus: 1, createdAt: -1 });
 foodSchema.index({ approvalStatus: 1, requestedAt: -1 });
 foodSchema.index({ restaurantId: 1, approvalStatus: 1, createdAt: -1 });
+
+// Update queries skip schema validators unless runValidators is set, so guard them here.
+foodSchema.pre(['updateOne', 'updateMany', 'findOneAndUpdate', 'replaceOne', 'findOneAndReplace'], function (next) {
+    if (updateMakesNonVeg(this.getUpdate())) {
+        const err = new Error(NON_VEG_MESSAGE);
+        err.name = 'ValidationError';
+        err.statusCode = 400;
+        return next(err);
+    }
+    return next();
+});
 
 export const FoodItem = mongoose.model('FoodItem', foodSchema);

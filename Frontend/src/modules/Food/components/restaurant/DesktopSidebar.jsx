@@ -78,6 +78,7 @@ const sections = [
   {
     title: "ORDERS",
     items: [
+      { name: "Counter", path: `${BASE}/counter`, icon: Wallet },
       { name: "Order history", path: `${BASE}/orders/all`, icon: History },
       { name: "Complaints", path: `${BASE}/feedback?tab=complaints`, icon: Star },
       { name: "Reviews", path: `${BASE}/feedback`, icon: MessageSquare, exact: true },

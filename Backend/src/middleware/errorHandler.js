@@ -20,6 +20,12 @@ const errorHandler = (err, req, res, next) => {
         }
     }
 
+    // Mongoose schema validation (e.g. the pure-veg rule on food) is the caller's mistake, not a crash.
+    if (err.name === 'ValidationError' && err.errors && !err.statusCode) {
+        statusCode = 400;
+        message = Object.values(err.errors)[0]?.message || message;
+    }
+
     // Business-layer rate limits (RateLimitError) must advertise when to retry,
     // the same way the HTTP limiter's handler does. Without this a 429 from the
     // per-phone OTP quota is indistinguishable from a permanent failure.

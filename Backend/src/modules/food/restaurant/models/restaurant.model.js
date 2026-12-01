@@ -78,10 +78,11 @@ const restaurantSchema = new mongoose.Schema(
       type: String,
       trim: true,
     },
+    // SOHR only lists pure veg restaurants.
     pureVegRestaurant: {
       type: Boolean,
       required: true,
-      default: false,
+      default: true,
     },
     addressLine1: {
       type: String,
