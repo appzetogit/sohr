@@ -19,6 +19,7 @@ const schema = z.object({
         .optional(),
     orderCommissionEnabled: z.boolean().optional(),
     orderCommissionPercent: z.number().min(0).max(100, 'Commission percent cannot exceed 100').optional(),
+    orderCommissionRepeatPercent: z.number().min(0).max(100, 'Commission percent cannot exceed 100').optional(),
     orderCommissionFundedBy: z.enum(['platform', 'restaurant']).optional(),
     orderCommissionValidityDays: z.number().int().min(0).optional(),
     orderCommissionMaxOrders: z.number().int().min(0).optional(),
@@ -32,6 +33,7 @@ const schema = z.object({
 
 const NUMERIC_COMMISSION_FIELDS = [
     'orderCommissionPercent',
+    'orderCommissionRepeatPercent',
     'orderCommissionValidityDays',
     'orderCommissionMaxOrders',
     'orderCommissionMaxPerOrder',

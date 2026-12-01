@@ -2287,6 +2287,7 @@ export async function getReferralSettings() {
 const REFERRAL_COMMISSION_FIELDS = [
     'orderCommissionEnabled',
     'orderCommissionPercent',
+    'orderCommissionRepeatPercent',
     'orderCommissionFundedBy',
     'orderCommissionValidityDays',
     'orderCommissionMaxOrders',

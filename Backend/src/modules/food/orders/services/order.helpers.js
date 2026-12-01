@@ -538,6 +538,8 @@ export function canExposeOrderToRestaurant(orderLike) {
   // Omitting it hid those orders from the restaurant list while still dispatching them,
   // so they silently auto-cancelled at the acceptance deadline.
   if (["cash", "wallet", "razorpay_qr"].includes(method)) return true;
+  // A collected self-service order switching to online payment is still the counter's to watch.
+  if (orderLike?.serviceType && orderLike.serviceType !== "delivery") return true;
   return ["paid", "authorized", "captured", "settled"].includes(status);
 }
 

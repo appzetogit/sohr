@@ -11,6 +11,10 @@ const hotelSpotSchema = new mongoose.Schema(
         restaurantId: { type: mongoose.Schema.Types.ObjectId, ref: 'FoodRestaurant', required: true, index: true },
         label: { type: String, required: true, trim: true, maxlength: 60 },
         type: { type: String, enum: ['room', 'table', 'lobby', 'other'], default: 'room' },
+        /** Tables only: seats, booking charge (Rs) and a free-text kind like "Family" or "VIP". */
+        capacity: { type: Number, min: 1, default: 4 },
+        bookingCharge: { type: Number, min: 0, default: 0 },
+        tableType: { type: String, trim: true, maxlength: 40, default: 'Standard' },
         qrSecret: { type: String, required: true, select: false },
         isActive: { type: Boolean, default: true, index: true }
     },

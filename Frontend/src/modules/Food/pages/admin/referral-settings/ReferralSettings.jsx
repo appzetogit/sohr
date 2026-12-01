@@ -12,6 +12,7 @@ const toNum = (v) => (v === "" || v === null || v === undefined ? 0 : Number(v))
 const COMMISSION_DEFAULTS = {
   orderCommissionEnabled: false,
   orderCommissionPercent: "5",
+  orderCommissionRepeatPercent: "1",
   orderCommissionFundedBy: "platform",
   orderCommissionValidityDays: "0",
   orderCommissionMaxOrders: "0",
@@ -24,6 +25,7 @@ const COMMISSION_DEFAULTS = {
 
 const COMMISSION_NUMBER_KEYS = [
   "orderCommissionPercent",
+  "orderCommissionRepeatPercent",
   "orderCommissionValidityDays",
   "orderCommissionMaxOrders",
   "orderCommissionMaxPerOrder",
@@ -110,6 +112,11 @@ export default function ReferralSettings() {
       toast.error("Commission percent must be between 0 and 100")
       return
     }
+    const repeatPct = toNum(settings.orderCommissionRepeatPercent)
+    if (!Number.isFinite(repeatPct) || repeatPct < 0 || repeatPct > 100) {
+      toast.error("Later-order percent must be between 0 and 100")
+      return
+    }
     try {
       setSaving(true)
       const body = {
@@ -122,6 +129,7 @@ export default function ReferralSettings() {
         isActive: true,
         orderCommissionEnabled: Boolean(settings.orderCommissionEnabled),
         orderCommissionPercent: pct,
+        orderCommissionRepeatPercent: repeatPct,
         orderCommissionFundedBy: settings.orderCommissionFundedBy === "restaurant" ? "restaurant" : "platform",
         orderCommissionValidityDays: Math.floor(toNum(settings.orderCommissionValidityDays)),
         orderCommissionMaxOrders: Math.floor(toNum(settings.orderCommissionMaxOrders)),
@@ -330,9 +338,16 @@ export default function ReferralSettings() {
             >
               {numberField(
                 "orderCommissionPercent",
-                "Commission (%)",
-                "Share of the order amount paid to the referrer (0–100).",
+                "First order commission (%)",
+                "Paid to the referrer on the invited customer's first order (0–100).",
                 "e.g. 5",
+              )}
+
+              {numberField(
+                "orderCommissionRepeatPercent",
+                "Later orders commission (%)",
+                "Paid on every order after the first, for as long as the referral lasts.",
+                "e.g. 1",
               )}
 
               <div>

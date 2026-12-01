@@ -70,7 +70,7 @@ export async function loadRestaurantForOrdering(restaurantId) {
 
   const doc = await FoodRestaurant.findById(restaurantId)
     .select(
-      'status restaurantName zoneId location isAcceptingOrders outsideHoursOverride openingTime closingTime openDays deliveryTimings isActive kyc.status',
+      'status restaurantName addressLine1 area city state pincode zoneId location isAcceptingOrders outsideHoursOverride openingTime closingTime openDays deliveryTimings isActive kyc.status',
     )
     .lean();
 
@@ -340,9 +340,11 @@ export async function calculateOrderPricing(userId, dto, options = {}) {
     assertRestaurantOpenForOrdering(restaurant, at);
   }
 
-  const deliveryAddress = normalizeDeliveryAddress(
-    await resolveDeliveryAddress(userId, dto),
-  );
+  // Eating inside the restaurant: the "address" is the restaurant itself and nothing is delivered.
+  const inRestaurant = dto.serviceType === "self_service" || dto.serviceType === "dine_in";
+  const deliveryAddress = inRestaurant
+    ? restaurantAsAddress(restaurant, dto.tableLabel)
+    : normalizeDeliveryAddress(await resolveDeliveryAddress(userId, dto));
 
   const resolvedItems = await resolveOrderCartItems(dto.restaurantId, dto.items);
   const items = resolvedItems.map((item) => ({
@@ -383,7 +385,7 @@ export async function calculateOrderPricing(userId, dto, options = {}) {
   }
 
   const deliveryFeeResult = resolveUserDeliveryFee(feeSettings, { subtotal, distanceKm });
-  let deliveryFee = round2(deliveryFeeResult.deliveryFee);
+  let deliveryFee = inRestaurant ? 0 : round2(deliveryFeeResult.deliveryFee);
   distanceKm = deliveryFeeResult.distanceKm ?? distanceKm;
 
   // In-hotel ordering: a scanned room/table QR (or live GPS, per admin settings)
@@ -589,7 +591,7 @@ export async function calculateOrderPricing(userId, dto, options = {}) {
 
   const pricing = applyDeliveryModePricing(
     basePricing,
-    dto.deliveryMode,
+    inRestaurant ? "basic" : dto.deliveryMode,
     Number(feeSettings.quickDeliveryFee) || 0,
   );
 
@@ -629,4 +631,22 @@ export async function calculateOrderPricing(userId, dto, options = {}) {
     // Set when the customer is verified inside this restaurant's hotel (QR / GPS).
     inHotel,
   };
+}
+
+/** The restaurant's own address, used as the order address for self-service and dine-in orders. */
+export function restaurantAsAddress(restaurant, tableLabel = '') {
+  const coords = restaurant?.location?.coordinates;
+  const hasCoords = Array.isArray(coords) && coords.length === 2 && coords.every(Number.isFinite);
+  const name = String(restaurant?.restaurantName || 'Restaurant');
+  return normalizeDeliveryAddress({
+    label: 'Other',
+    street: tableLabel ? `Table ${tableLabel}, ${name}` : `Counter, ${name}`,
+    additionalDetails: restaurant?.addressLine1 || '',
+    city: restaurant?.city || restaurant?.area || 'NA',
+    state: restaurant?.state || 'NA',
+    zipCode: restaurant?.pincode || '',
+    ...(hasCoords
+      ? { latitude: coords[1], longitude: coords[0], location: { type: 'Point', coordinates: coords } }
+      : {}),
+  });
 }

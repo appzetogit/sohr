@@ -38,7 +38,9 @@ import {
   loadActiveFeeSettings,
   loadRestaurantForOrdering,
   assertRestaurantOpenForOrdering,
+  restaurantAsAddress,
 } from './order-pricing.service.js';
+import { resolveDineInContext, markBookingSeated } from '../../dinein/services/dinein.service.js';
 import { normalizeDeliveryAddress } from '../../shared/geo.utils.js';
 import * as dispatchService from './order-dispatch.service.js';
 import * as deliveryService from './order-delivery.service.js';
@@ -434,10 +436,16 @@ export async function createOrder(userId, dto) {
     }
     assertRestaurantOpenForOrdering(restaurant, orderAt);
 
+    // Self-service / dine-in: checks the customer is really at the restaurant and owns the table booking.
+    const dineIn = await resolveDineInContext(userId, dto, restaurant);
+    const inRestaurant = dineIn.serviceType !== "delivery";
+
     const settings = await getDispatchSettings();
     const dispatchMode = settings.dispatchMode;
 
-    const deliveryAddress = normalizeDeliveryAddress({
+    const deliveryAddress = inRestaurant
+      ? restaurantAsAddress(restaurant, dineIn.tableLabel)
+      : normalizeDeliveryAddress({
       label: dto.address?.label || "Home",
       name: dto.address?.name || dto.address?.fullName || dto.customerName || "",
       fullName: dto.address?.fullName || dto.address?.name || dto.customerName || "",
@@ -450,14 +458,17 @@ export async function createOrder(userId, dto) {
       ...(dto.address || {}),
     });
 
-    const paymentMethod =
-      dto.paymentMethod === "card" ? "razorpay" : dto.paymentMethod;
+    // Inside the restaurant the customer pays after collecting / eating, so the order starts as
+    // pay-later (same as cash) and is settled through /orders/:id/pay or at the counter.
+    const paymentMethod = inRestaurant
+      ? "cash"
+      : dto.paymentMethod === "card" ? "razorpay" : dto.paymentMethod;
     // COD was hard-disabled here. It is back on by default and kept behind a switch
     // so it can be turned off again without a deploy — everything downstream already
     // supports it (payment.status 'cod_pending' is the schema default, the restaurant
     // order-list filter and canExposeOrderToRestaurant both include 'cash', and rider
     // cash collection, deposits and cashInHand are all live).
-    if (paymentMethod === "cash" && String(process.env.COD_ENABLED || "true") !== "true") {
+    if (!inRestaurant && paymentMethod === "cash" && String(process.env.COD_ENABLED || "true") !== "true") {
       throw new ValidationError("Cash on Delivery is no longer available. Please pay online.");
     }
     const isCash = paymentMethod === "cash";
@@ -473,6 +484,8 @@ export async function createOrder(userId, dto) {
         deliveryMode: dto.deliveryMode || "basic",
         hotelSessionToken: dto.hotelSessionToken,
         deviceLocation: dto.deviceLocation,
+        serviceType: dineIn.serviceType,
+        tableLabel: dineIn.tableLabel,
       },
       { at: orderAt, restaurant, skipAvailabilityCheck: true },
     );
@@ -549,7 +562,7 @@ export async function createOrder(userId, dto) {
 
     const feeSettings = await loadActiveFeeSettings();
     // Hotel staff carry in-hotel orders to the room: no rider, so no rider payout.
-    const staffDelivered = inHotel?.deliveredByHotelStaff === true;
+    const staffDelivered = inHotel?.deliveredByHotelStaff === true || inRestaurant;
     const riderEarning = staffDelivered ? 0 : calculateRiderEarning(feeSettings, distanceKm) || 0;
     
     // Calculate restaurant commission from subtotal
@@ -623,6 +636,10 @@ export async function createOrder(userId, dto) {
       scheduledAt: dto.scheduledAt ? new Date(dto.scheduledAt) : null,
       riderEarning: Number(riderEarning) || 0,
       platformProfit: Number(platformProfit) || 0,
+      serviceType: dineIn.serviceType,
+      tableBookingId: dineIn.tableBookingId || null,
+      tableLabel: dineIn.tableLabel || "",
+      complimentaryItem: dineIn.complimentaryItem || "",
     });
 
     let cashfreePayload = null;
@@ -653,6 +670,7 @@ export async function createOrder(userId, dto) {
     }
 
     await order.save();
+    if (dineIn.tableBookingId) await markBookingSeated(dineIn.tableBookingId);
 
     if (!isAwaitingOnlinePayment) {
       void addOrderJob(
@@ -824,6 +842,21 @@ async function completeOnlineOrderPayment(order, actor) {
 
   order.payment.status = "paid";
   order.payment.razorpay.paymentId = confirmed.paymentId;
+
+  // Self-service / dine-in orders are paid at the END (after collecting or eating), so a
+  // verified payment completes the order instead of sending it to the restaurant as new.
+  if (order.serviceType && order.serviceType !== "delivery") {
+    await foodTransactionService
+      .updateTransactionStatus(order._id, "captured", {
+        status: "captured",
+        razorpayPaymentId: confirmed.paymentId,
+        recordedByRole: actor.byRole,
+        recordedById: actor.byId ? new mongoose.Types.ObjectId(actor.byId) : undefined,
+      })
+      .catch((err) => logger.warn(`in-restaurant payment transaction sync failed: ${err?.message || err}`));
+    const done = await updateOrderStatusRestaurant(order._id, order.restaurantId, "delivered", "Paid online");
+    return { order: done, payment: done?.payment || order.payment };
+  }
   
   const from = order.orderStatus;
   const acceptanceWindowSeconds = await getOrderAcceptanceWindowSeconds();
@@ -1786,7 +1819,11 @@ export async function updateOrderStatusRestaurant(
     // Rewards only for orders the restaurant itself hands over (hotel staff /
     // self-orders). A restaurant marking a rider order delivered must not be a way
     // to trigger referral payouts.
-    if (order.inHotel?.deliveredByHotelStaff || order.orderType === "MERCHANT_SELF") {
+    if (
+      order.inHotel?.deliveredByHotelStaff ||
+      order.orderType === "MERCHANT_SELF" ||
+      (order.serviceType && order.serviceType !== "delivery")
+    ) {
       runPostDeliveryHooks(order._id);
     }
   }
@@ -1804,6 +1841,13 @@ export async function updateOrderStatusRestaurant(
   } else if (orderStatus === "ready_for_pickup") {
     title = "Food is ready! 🛍️";
     body = "Your order is ready and waiting to be picked up.";
+    if (order.serviceType === "self_service") {
+      title = `Order #${order.displayNumber || order.order_id || ""} is ready! 🎉`;
+      body = "Please collect your food from the counter.";
+    } else if (order.serviceType === "dine_in") {
+      title = "Your food is on its way to your table 🍽️";
+      body = `Table ${order.tableLabel || ""}: enjoy your meal!`;
+    }
   } else if (String(orderStatus).includes("cancel")) {
     const isOnlinePaid = order.payment.method === "razorpay" && (order.payment.status === "paid" || order.payment.status === "refunded");
     const refundDetail = isOnlinePaid ? ` Your refund of ₹${order.pricing.total} is being processed and will be credited to your original payment method within 5-7 working days.` : "";
@@ -1859,6 +1903,8 @@ export async function updateOrderStatusRestaurant(
     // knows the order was accepted and cannot act on either, so they are noise
     // to them — but they matter to the rider, who is being dispatched on them.
     const CUSTOMER_RELEVANT = ["confirmed", "picked_up", "delivered"];
+    // Inside the restaurant the customer IS waiting on "ready": it is their cue to go to the counter.
+    if (order.serviceType && order.serviceType !== "delivery") CUSTOMER_RELEVANT.push("ready_for_pickup");
     const notifyList = [];
 
     if (isCancellation || CUSTOMER_RELEVANT.includes(status)) {

@@ -19,6 +19,7 @@ import { getQueuesController } from '../controllers/admin.controller.js';
 import webhookRoutes from '../core/payments/routes/webhook.routes.js'; // ✅ NEW
 import searchRoutes from '../modules/food/search/routes/search.routes.js';
 import { merchantRestaurantRouter } from '../modules/food/merchant/routes/merchant.routes.js';
+import { dineInPublicRouter, dineInUserRouter, dineInRestaurantRouter } from '../modules/food/dinein/routes/dinein.routes.js';
 import chatRoutes from '../modules/food/chat/routes/chat.routes.js';
 import { getCashbackSettingsPublicController } from '../modules/food/user/controllers/cashback.controller.js';
 import { config } from '../config/env.js';
@@ -44,6 +45,8 @@ router.use('/v1/auth', authRoutes);
 router.use('/v1/food/delivery', deliveryRoutes);
 // Merchant program (KYC, hotel rooms/QR, guest self-orders) for the restaurant app.
 router.use('/v1/food/restaurant/merchant', authMiddleware, merchantRestaurantRouter);
+router.use('/v1/food/restaurant/dinein', authMiddleware, dineInRestaurantRouter);
+router.use('/v1/food/dinein', dineInPublicRouter);
 router.use('/v1/food/restaurant', restaurantRoutes);
 // Landing & hero-banners for Food user app (paths start with /food/hero-banners/...)
 router.use('/v1/food', landingRoutes);
@@ -61,6 +64,7 @@ router.get('/v1/food/admin/fee-settings/public', adminController.getFeeSettings)
 router.get('/v1/food/admin/cashback-settings/public', getCashbackSettingsPublicController);
 
 router.use('/v1/food/admin', authMiddleware, requireRoles('ADMIN'), restaurantAdminRoutes);
+router.use('/v1/food/user/dinein', authMiddleware, requireRoles('USER'), dineInUserRouter);
 router.use('/v1/food/user', authMiddleware, requireRoles('USER'), userRoutes);
 router.use('/v1/food/notifications', authMiddleware, requireRoles('USER', 'RESTAURANT', 'DELIVERY_PARTNER'), notificationRoutes);
 router.use('/v1/food/chat', authMiddleware, requireRoles('USER', 'RESTAURANT', 'DELIVERY_PARTNER', 'ADMIN'), chatRoutes);

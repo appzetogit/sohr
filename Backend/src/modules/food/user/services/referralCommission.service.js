@@ -67,7 +67,10 @@ export async function awardReferralOrderCommission(orderId) {
         if (already) return { awarded: false, reason: 'already_decided' };
 
         const referrerId = customer.referredBy;
-        const percent = Number(settings.orderCommissionPercent) || 0;
+        const firstPercent = Number(settings.orderCommissionPercent) || 0;
+        // Legacy settings docs have no repeat percent: keep paying the single rate.
+        const repeatPercent = Number(settings.orderCommissionRepeatPercent ?? settings.orderCommissionPercent) || 0;
+        let percent = firstPercent;
 
         // Orders a merchant placed for a hotel guest are not the referred customer's own orders.
         if (order.orderType === 'MERCHANT_SELF') return recordSkip(order, referrerId, 'merchant_self_order', { percent });
@@ -104,6 +107,9 @@ export async function awardReferralOrderCommission(orderId) {
         if (maxOrders > 0 && prior.length >= maxOrders) {
             return recordSkip(order, referrerId, 'max_orders_reached', { percent });
         }
+
+        // 5% on the referred customer's first earning order, 1% on every one after (admin-configurable).
+        if (prior.length > 0) percent = repeatPercent;
 
         let amount = round2((base * percent) / 100);
         const perOrderCap = Number(settings.orderCommissionMaxPerOrder) || 0;
@@ -293,6 +299,7 @@ export async function getMyReferralEarnings(userId, query = {}) {
         program: {
             enabled: Boolean(settings?.orderCommissionEnabled),
             percent: Number(settings?.orderCommissionPercent) || 0,
+            repeatPercent: Number(settings?.orderCommissionRepeatPercent ?? settings?.orderCommissionPercent) || 0,
             validityDays: Number(settings?.orderCommissionValidityDays) || 0
         },
         totalEarned: round2(totals[0]?.total || 0),

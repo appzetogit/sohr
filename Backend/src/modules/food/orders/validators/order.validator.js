@@ -81,6 +81,11 @@ const pricingSchema = z.object({
  * Proof the customer is inside a hotel, for hotel-only coupons and in-hotel delivery:
  * the token from scanning a room/table QR, and/or the phone's live GPS fix.
  */
+const dineInFields = {
+    serviceType: z.enum(['delivery', 'self_service', 'dine_in']).optional(),
+    tableBookingId: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid table booking').optional()
+};
+
 const hotelPresenceFields = {
     hotelSessionToken: z.string().max(2000).optional(),
     deviceLocation: z
@@ -112,7 +117,8 @@ export function validateCalculateOrderDto(body) {
             .passthrough()
             .optional(),
         scheduledAt: z.string().datetime().optional(),
-        ...hotelPresenceFields
+        ...hotelPresenceFields,
+        ...dineInFields
     });
     const result = schema.safeParse(body);
     if (!result.success) {
@@ -127,7 +133,8 @@ export function validateCalculateOrderDto(body) {
 export function validateCreateOrderDto(body) {
     const schema = z.object({
         items: z.array(orderItemSchema).min(1, 'At least one item required'),
-        address: addressSchema,
+        // Not needed when eating inside the restaurant: the server uses the restaurant's own address.
+        address: addressSchema.optional(),
         restaurantId: z.string().min(1, 'Restaurant id required'),
         restaurantName: z.string().optional(),
         customerName: z.string().optional(),
@@ -148,8 +155,15 @@ export function validateCreateOrderDto(body) {
         }),
         zoneId: z.string().nullable().optional(),
         scheduledAt: z.string().datetime().optional(),
-        ...hotelPresenceFields
-    });
+        ...hotelPresenceFields,
+        ...dineInFields
+    })
+        .refine((d) => d.address || (d.serviceType && d.serviceType !== 'delivery'), {
+            message: 'Street required'
+        })
+        .refine((d) => d.serviceType !== 'dine_in' || d.tableBookingId, {
+            message: 'Book a table first'
+        });
     const result = schema.safeParse(body);
     if (!result.success) {
         const msg = result.error.errors?.[0]?.message || 'Validation failed';

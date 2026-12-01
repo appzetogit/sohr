@@ -21,7 +21,10 @@ const referralSettingsSchema = new mongoose.Schema(
          * referrer's wallet; reversed if the order is refunded.
          */
         orderCommissionEnabled: { type: Boolean, default: false },
+        /** Percent on the referred customer's FIRST earning order. */
         orderCommissionPercent: { type: Number, min: 0, max: 100, default: 5 },
+        /** Percent on every later order, for the life of the referral. */
+        orderCommissionRepeatPercent: { type: Number, min: 0, max: 100, default: 1 },
         /** Who pays the commission: the platform's margin, or the restaurant's payout. */
         orderCommissionFundedBy: { type: String, enum: ['platform', 'restaurant'], default: 'platform' },
         /** Days after the referred customer signed up during which orders earn. 0 = lifetime. */

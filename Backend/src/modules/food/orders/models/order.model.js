@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import mongoose from 'mongoose';
 
 const orderItemSchema = new mongoose.Schema(
@@ -302,6 +303,27 @@ const orderSchema = new mongoose.Schema(
             default: 'STANDARD',
             index: true
         },
+        /**
+         * Where the customer eats.
+         * 'delivery'     - normal home delivery by a rider.
+         * 'self_service' - customer is inside the restaurant, collects at the counter, pays after collecting.
+         * 'dine_in'      - customer has a booked table, food is served there, pays at the end.
+         */
+        serviceType: {
+            type: String,
+            enum: ['delivery', 'self_service', 'dine_in'],
+            default: 'delivery',
+            index: true
+        },
+        tableBookingId: { type: mongoose.Schema.Types.ObjectId, ref: 'FoodTableBooking', default: null },
+        tableLabel: { type: String, default: '' },
+        /** Self-service: when the customer slid "collect" at the counter. */
+        collectedAt: { type: Date, default: null },
+        /** Snapshot of the restaurant's free item for this order (e.g. "Free sweet"). */
+        complimentaryItem: { type: String, default: '' },
+        /** Secret on the bill QR; security scans it to check the bill is real and paid. */
+        billCode: { type: String, default: '' },
+        exitVerifiedAt: { type: Date, default: null },
         /** Set when the order is for a room/table inside the restaurant's own hotel. */
         inHotel: {
             type: new mongoose.Schema(
@@ -513,6 +535,9 @@ orderSchema.pre('save', async function (next) {
         }
         if (this.isNew && !this.pickupPin) {
             this.pickupPin = String(Math.floor(1000 + Math.random() * 9000));
+        }
+        if (this.isNew && !this.billCode) {
+            this.billCode = crypto.randomBytes(6).toString('hex');
         }
         next();
     } catch (err) {
