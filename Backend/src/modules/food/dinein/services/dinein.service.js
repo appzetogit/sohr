@@ -37,13 +37,10 @@ const orderService = () => import('../../orders/services/order.service.js');
 
 // ---------------------------------------------------------------- settings
 
+// Read-only: defaults come from the schema, so nothing is written until the restaurant saves.
 export async function getSettings(restaurantId) {
-    const doc = await FoodDineInSettings.findOneAndUpdate(
-        { restaurantId: oid(restaurantId, 'restaurant') },
-        { $setOnInsert: { restaurantId: oid(restaurantId, 'restaurant') } },
-        { upsert: true, new: true, setDefaultsOnInsert: true }
-    ).lean();
-    return presentSettings(doc);
+    const doc = await FoodDineInSettings.findOne({ restaurantId: oid(restaurantId, 'restaurant') }).lean();
+    return presentSettings(doc || new FoodDineInSettings({ restaurantId: oid(restaurantId, 'restaurant') }).toObject());
 }
 
 function presentSettings(doc) {
