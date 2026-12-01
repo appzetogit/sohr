@@ -1,5 +1,6 @@
 import express from 'express';
 import { upload } from '../../../../middleware/upload.js';
+import { merchantUserRouter } from '../../merchant/routes/merchant.routes.js';
 import {
     listAddressesController,
     addAddressController,
@@ -62,6 +63,9 @@ router.get('/refunds', getRefundHistoryController);
 // Referral stats (Bearer USER)
 router.get('/referrals/stats', getUserReferralStatsController);
 router.get('/referrals/details', getUserReferralDetailsController);
+
+// Per-order referral earnings + hotel QR session (Bearer USER)
+router.use(merchantUserRouter);
 
 // Safety / Emergency reports (Bearer USER)
 router.post('/safety-emergency-reports', createSafetyEmergencyReportController);

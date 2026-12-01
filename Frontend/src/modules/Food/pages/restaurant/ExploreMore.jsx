@@ -29,7 +29,11 @@ import {
   MapPin,
   LogOut,
   Trash2,
+  ShieldCheck,
+  QrCode,
+  ConciergeBell,
 } from "lucide-react"
+import { getKycStatusMeta } from "@food/components/restaurant/MerchantProgramNotice"
 import { Card, CardContent } from "@food/components/ui/card"
 import { DateRangeCalendar } from "@food/components/ui/date-range-calendar"
 import { getCurrentUser } from "@food/utils/auth"
@@ -340,6 +344,19 @@ export default function ExploreMore() {
   const [profileOpen, setProfileOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
+  const [kycStatus, setKycStatus] = useState("")
+
+  useEffect(() => {
+    let cancelled = false
+    restaurantAPI.getMerchantProgram()
+      .then((res) => {
+        if (!cancelled) setKycStatus(res?.data?.data?.kyc?.kyc?.status || "")
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   // Schedule off states
   const [scheduleOffOpen, setScheduleOffOpen] = useState(false)
@@ -675,6 +692,19 @@ export default function ExploreMore() {
     { id: 4, label: "Zone Setup", icon: MapPin, route: "/food/restaurant/zone-setup" },
   ]
 
+  const hotelItems = [
+    {
+      id: "business-verification",
+      label: "Business Verification",
+      icon: ShieldCheck,
+      route: "/food/restaurant/business-verification",
+      // Only flag it when the merchant still has something to do.
+      badge: kycStatus && kycStatus !== "approved" ? getKycStatusMeta(kycStatus).short : undefined,
+    },
+    { id: "hotel-spots", label: "Hotel Rooms & QR", icon: QrCode, route: "/food/restaurant/hotel-spots" },
+    { id: "guest-orders", label: "Guest Orders", icon: ConciergeBell, route: "/food/restaurant/guest-orders" },
+  ]
+
   const ordersItems = [
     { id: 1, label: "Order history", icon: FileText, route: "/food/restaurant/orders/all" },
     { id: 2, label: "Complaints", icon: Star, route: "/food/restaurant/feedback?tab=complaints" },
@@ -696,6 +726,7 @@ export default function ExploreMore() {
   const allSections = [
     { title: "Manage outlet", items: manageOutletItems, key: "manage-outlet" },
     { title: "Settings", items: settingsItems, key: "settings" },
+    { title: "Hotel & verification", items: hotelItems, key: "hotel" },
     { title: "Orders", items: ordersItems, key: "orders" },
     { title: "Help", items: helpItems, key: "help" },
     { title: "Finance", items: accountingItems, key: "accounting" },

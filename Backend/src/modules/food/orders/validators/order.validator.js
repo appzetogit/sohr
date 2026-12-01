@@ -77,6 +77,21 @@ const pricingSchema = z.object({
     couponCode: z.string().nullable().optional()
 });
 
+/**
+ * Proof the customer is inside a hotel, for hotel-only coupons and in-hotel delivery:
+ * the token from scanning a room/table QR, and/or the phone's live GPS fix.
+ */
+const hotelPresenceFields = {
+    hotelSessionToken: z.string().max(2000).optional(),
+    deviceLocation: z
+        .object({
+            latitude: z.number().min(-90).max(90),
+            longitude: z.number().min(-180).max(180),
+            accuracy: z.number().min(0).optional()
+        })
+        .optional()
+};
+
 export function validateCalculateOrderDto(body) {
     const schema = z.object({
         items: z.array(orderItemSchema).min(1, 'At least one item required'),
@@ -96,7 +111,8 @@ export function validateCalculateOrderDto(body) {
             })
             .passthrough()
             .optional(),
-        scheduledAt: z.string().datetime().optional()
+        scheduledAt: z.string().datetime().optional(),
+        ...hotelPresenceFields
     });
     const result = schema.safeParse(body);
     if (!result.success) {
@@ -131,7 +147,8 @@ export function validateCreateOrderDto(body) {
             errorMap: () => ({ message: 'Unsupported payment method' }),
         }),
         zoneId: z.string().nullable().optional(),
-        scheduledAt: z.string().datetime().optional()
+        scheduledAt: z.string().datetime().optional(),
+        ...hotelPresenceFields
     });
     const result = schema.safeParse(body);
     if (!result.success) {

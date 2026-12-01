@@ -226,6 +226,9 @@ export default function Coupons() {
     isFirstOrderOnly: false,
     adminBearPercentage: "100",
     restaurantBearPercentage: "0",
+    hotelOnly: false,
+    radiusMeters: "",
+    freeDelivery: false,
   })
 
   const fetchOffers = useCallback(async () => {
@@ -305,6 +308,18 @@ export default function Coupons() {
     if (f.restaurantScope === "selected" && (!Array.isArray(f.restaurantIds) || f.restaurantIds.length === 0)) {
       e.restaurantIds = "Select at least one restaurant"
     }
+    if (f.hotelOnly) {
+      const count = Array.isArray(f.restaurantIds) ? f.restaurantIds.length : 0
+      if (f.restaurantScope !== "selected" || count !== 1) {
+        e.restaurantIds = "A hotel-only coupon must be for exactly one restaurant (the hotel)"
+      }
+      if (f.radiusMeters !== "") {
+        const radius = Number(f.radiusMeters)
+        if (!Number.isFinite(radius) || radius < 10 || radius > 2000) {
+          e.radiusMeters = "Radius must be between 10 and 2000 meters"
+        }
+      }
+    }
     const start = f.startDate ? new Date(`${f.startDate}T00:00:00`) : null
     const end = f.endDate ? new Date(`${f.endDate}T00:00:00`) : null
     const now = new Date()
@@ -337,9 +352,32 @@ export default function Coupons() {
         return
       }
     }
+    if (field === "hotelOnly") {
+      // A hotel-only coupon is locked to one restaurant, so switch scope to "selected"
+      // and keep at most the first chosen restaurant.
+      setFormData((prev) => {
+        const next = value
+          ? {
+            ...prev,
+            hotelOnly: true,
+            restaurantScope: "selected",
+            restaurantIds: (prev.restaurantIds || []).slice(0, 1),
+          }
+          : { ...prev, hotelOnly: false, radiusMeters: "" }
+        validateForm(next)
+        return next
+      })
+      if (submitError) setSubmitError("")
+      if (submitSuccess) setSubmitSuccess("")
+      return
+    }
+    if (field === "restaurantIds" && formData.hotelOnly && Array.isArray(value) && value.length > 1) {
+      // Hotel-only: picking another restaurant replaces the current one.
+      value = value.slice(-1)
+    }
     if (field === "restaurantScope" && value === "all") {
       setFormData((prev) => {
-        const next = { ...prev, restaurantScope: value, restaurantIds: [] }
+        const next = { ...prev, restaurantScope: value, restaurantIds: [], hotelOnly: false, radiusMeters: "" }
         validateForm(next)
         return next
       })
@@ -405,6 +443,9 @@ export default function Coupons() {
       isFirstOrderOnly: false,
       adminBearPercentage: "100",
       restaurantBearPercentage: "0",
+      hotelOnly: false,
+      radiusMeters: "",
+      freeDelivery: false,
     })
   }
 
@@ -452,6 +493,10 @@ export default function Coupons() {
         isFirstOrderOnly: Boolean(formData.isFirstOrderOnly),
         adminBearPercentage: Number(formData.adminBearPercentage),
         restaurantBearPercentage: Number(formData.restaurantBearPercentage),
+        hotelOnly: Boolean(formData.hotelOnly),
+        // Blank radius = use the admin default from Merchant Program settings.
+        radiusMeters: formData.hotelOnly && formData.radiusMeters !== "" ? Number(formData.radiusMeters) : undefined,
+        freeDelivery: Boolean(formData.freeDelivery),
       }
       await adminAPI.createAdminOffer(payload)
 
@@ -730,9 +775,85 @@ export default function Coupons() {
                 <label htmlFor="isFirstOrderOnly" className="text-sm text-slate-700">First order only</label>
               </div>
 
+                <div className="md:col-span-2 lg:col-span-3 grid grid-cols-1 lg:grid-cols-2 gap-3">
+                  <div className="rounded-lg border border-slate-200 bg-white p-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-semibold text-slate-800">Hotel-only coupon</p>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          Works only when the customer is inside the selected hotel (QR scan or GPS, per Merchant Program settings).
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={formData.hotelOnly}
+                        aria-label="Hotel-only coupon"
+                        onClick={() => handleFormChange("hotelOnly", !formData.hotelOnly)}
+                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                          formData.hotelOnly ? "bg-blue-600" : "bg-slate-300"
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                            formData.hotelOnly ? "translate-x-6" : "translate-x-1"
+                          }`}
+                        />
+                      </button>
+                    </div>
+                    {formData.hotelOnly && (
+                      <div className="mt-3">
+                        <label className="block text-xs font-semibold text-slate-600 mb-1">Hotel radius (meters, optional)</label>
+                        <input
+                          type="number"
+                          min="10"
+                          max="2000"
+                          step="1"
+                          value={formData.radiusMeters}
+                          onChange={(e) => handleFormChange("radiusMeters", e.target.value)}
+                          placeholder="Blank = admin default"
+                          className={`w-full px-3 py-2.5 text-sm rounded-lg border ${errors.radiusMeters ? "border-red-500" : "border-slate-300"} bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500`}
+                        />
+                        {errors.radiusMeters
+                          ? <p className="mt-1 text-xs text-red-600">{errors.radiusMeters}</p>
+                          : <p className="mt-1 text-xs text-slate-500">How close to the hotel the customer must be for the GPS check (10–2000 m).</p>}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="rounded-lg border border-slate-200 bg-white p-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-semibold text-slate-800">Free delivery</p>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          The delivery fee is waived when this coupon is applied.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={formData.freeDelivery}
+                        aria-label="Free delivery"
+                        onClick={() => handleFormChange("freeDelivery", !formData.freeDelivery)}
+                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                          formData.freeDelivery ? "bg-blue-600" : "bg-slate-300"
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                            formData.freeDelivery ? "translate-x-6" : "translate-x-1"
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
                 {formData.restaurantScope === "selected" && (
                   <div className="md:col-span-2 lg:col-span-3">
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">Select Restaurants</label>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      {formData.hotelOnly ? "Select Hotel (exactly one restaurant)" : "Select Restaurants"}
+                    </label>
                     <RestaurantMultiSelect
                       restaurants={restaurants}
                       value={formData.restaurantIds}
@@ -844,6 +965,23 @@ export default function Coupons() {
                         <span className="text-sm font-mono font-semibold text-blue-600 bg-blue-50 px-2 py-1 rounded whitespace-nowrap">
                           {offer.couponCode}
                         </span>
+                        {(offer.hotelOnly || offer.freeDelivery) && (
+                          <div className="mt-1.5 flex flex-wrap gap-1">
+                            {offer.hotelOnly && (
+                              <span
+                                className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800"
+                                title={offer.radiusMeters ? `Radius: ${Number(offer.radiusMeters)} m` : "Radius: admin default"}
+                              >
+                                Hotel only{offer.radiusMeters ? ` · ${Number(offer.radiusMeters)} m` : ""}
+                              </span>
+                            )}
+                            {offer.freeDelivery && (
+                              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-green-100 text-green-700">
+                                Free delivery
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
                         <span className={`px-2 py-1 rounded-full text-xs font-medium ${

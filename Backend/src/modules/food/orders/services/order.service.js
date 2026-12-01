@@ -29,6 +29,7 @@ import { addOrderJob } from '../../../../queues/producers/order.producer.js';
 import { fetchPolyline } from '../utils/googleMaps.js';
 import { getFirebaseDB } from '../../../../config/firebase.js';
 import * as foodTransactionService from './foodTransaction.service.js';
+import { runPostDeliveryHooks, runRefundHooks } from './postDelivery.hooks.js';
 import * as userWalletService from '../../user/services/userWallet.service.js';
 import {
   calculateOrderPricing,
@@ -470,9 +471,18 @@ export async function createOrder(userId, dto) {
         deliveryAddress,
         couponCode: dto.pricing?.couponCode || undefined,
         deliveryMode: dto.deliveryMode || "basic",
+        hotelSessionToken: dto.hotelSessionToken,
+        deviceLocation: dto.deviceLocation,
       },
       { at: orderAt, restaurant, skipAvailabilityCheck: true },
     );
+
+    // A hotel-only coupon the customer asked for but is not entitled to right now
+    // (e.g. they left the hotel after applying it) must not silently vanish from the bill.
+    if (dto.pricing?.couponCode && pricingResult.pricing?.couponError) {
+      throw new ValidationError(pricingResult.pricing.couponError);
+    }
+    const inHotel = pricingResult.inHotel || null;
 
     const resolvedItems = pricingResult.items || [];
     const normalizedPricing = {
@@ -491,6 +501,8 @@ export async function createOrder(userId, dto) {
       couponCode: pricingResult.pricing?.couponCode
         ? String(pricingResult.pricing.couponCode).trim().toUpperCase()
         : null,
+      deliveryFeeWaived: Number(pricingResult.pricing?.deliveryFeeWaived) || 0,
+      deliveryFeeWaivedRestaurantShare: Number(pricingResult.pricing?.deliveryFeeWaivedRestaurantShare) || 0,
       total: Number(pricingResult.pricing?.total) || 0,
       currency: String(pricingResult.pricing?.currency || "INR"),
       // Same road distance source as cart preview / delivery Rest→User.
@@ -536,7 +548,9 @@ export async function createOrder(userId, dto) {
     }
 
     const feeSettings = await loadActiveFeeSettings();
-    const riderEarning = calculateRiderEarning(feeSettings, distanceKm) || 0;
+    // Hotel staff carry in-hotel orders to the room: no rider, so no rider payout.
+    const staffDelivered = inHotel?.deliveredByHotelStaff === true;
+    const riderEarning = staffDelivered ? 0 : calculateRiderEarning(feeSettings, distanceKm) || 0;
     
     // Calculate restaurant commission from subtotal
     let restaurantCommission = 0;
@@ -582,7 +596,17 @@ export async function createOrder(userId, dto) {
       acceptanceWindowSeconds,
       acceptanceDeadlineAt:
         initialStatus === "created" ? buildAcceptanceDeadline(new Date(), acceptanceWindowSeconds) : null,
-      dispatch: { modeAtCreation: dispatchMode, status: "unassigned" },
+      // 'in_house' keeps auto-dispatch away: tryAutoAssign only picks 'unassigned'/'assigned'.
+      dispatch: { modeAtCreation: dispatchMode, status: staffDelivered ? "in_house" : "unassigned" },
+      ...(inHotel
+        ? {
+            inHotel: {
+              ...inHotel,
+              restaurantId: toObjectId(inHotel.restaurantId, 'Restaurant ID'),
+              spotId: inHotel.spotId ? toObjectId(inHotel.spotId, 'Spot ID') : null,
+            },
+          }
+        : {}),
       statusHistory: [
         {
           at: new Date(),
@@ -1758,6 +1782,12 @@ export async function updateOrderStatusRestaurant(
       });
     } catch (err) {
       logger.warn(`updateOrderStatusRestaurant delivered transaction sync failed: ${err?.message || err}`);
+    }
+    // Rewards only for orders the restaurant itself hands over (hotel staff /
+    // self-orders). A restaurant marking a rider order delivered must not be a way
+    // to trigger referral payouts.
+    if (order.inHotel?.deliveredByHotelStaff || order.orderType === "MERCHANT_SELF") {
+      runPostDeliveryHooks(order._id);
     }
   }
 
@@ -3027,6 +3057,8 @@ export async function markOrderDeliveredAdmin(orderId, adminId, note = "") {
         logger.warn(`markOrderDeliveredAdmin transaction sync failed: ${err?.message || err}`);
     }
 
+    runPostDeliveryHooks(order._id);
+
     const orderLabel = order.order_id || order._id?.toString?.() || "";
     const notifyList = [
         { ownerType: "USER", ownerId: order.userId },
@@ -3109,6 +3141,9 @@ export async function processRefundAdmin(orderId, amount, adminId) {
         }
         throw new Error('Refund processing failed');
     }
+
+    // Refunded order no longer earns the referrer a commission.
+    runRefundHooks(order._id, 'admin_refund');
 
     await order.save();
 

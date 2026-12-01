@@ -285,6 +285,38 @@ const restaurantSchema = new mongoose.Schema(
       enum: ["pending", "approved", "rejected"],
       default: "pending",
     },
+    /**
+     * Merchant verification (owner PAN + Aadhaar, MSME or hotel agreement).
+     * Approval unlocks hotel promos and self-ordering, and — when Merchant Program
+     * settings say so — is required before customers can order at all.
+     *
+     * Aadhaar: only the last 4 digits are ever stored (UIDAI rules). Document files
+     * live in private storage and are served only through authenticated routes.
+     */
+    kyc: {
+      ownerName: { type: String, trim: true, default: "" },
+      ownerPanNumber: { type: String, trim: true, uppercase: true, default: "" },
+      ownerPanFile: { type: String, default: "" },
+      ownerAadhaarLast4: { type: String, trim: true, default: "" },
+      ownerAadhaarFile: { type: String, default: "" },
+      businessProofType: { type: String, enum: ["MSME", "HOTEL_AGREEMENT", ""], default: "" },
+      msmeUdyamNumber: { type: String, trim: true, uppercase: true, default: "" },
+      msmeFile: { type: String, default: "" },
+      agreementFile: { type: String, default: "" },
+      agreementValidTill: { type: Date, default: null },
+      status: {
+        type: String,
+        enum: ["not_submitted", "submitted", "approved", "rejected", "resubmit"],
+        default: "not_submitted",
+        index: true,
+      },
+      rejectionReason: { type: String, trim: true, default: "" },
+      submittedAt: { type: Date, default: null },
+      reviewedAt: { type: Date, default: null },
+      reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: "FoodAdmin", default: null },
+      /** Reminder days already sent for the current agreement, so each goes once. */
+      expiryRemindersSent: { type: [Number], default: [] },
+    },
     approvedAt: {
       type: Date,
     },

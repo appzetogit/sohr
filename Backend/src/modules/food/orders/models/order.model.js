@@ -78,6 +78,10 @@ const pricingSchema = new mongoose.Schema(
         restaurantCommission: { type: Number, default: 0, min: 0 },
         discount: { type: Number, default: 0, min: 0 },
         couponCode: { type: String, default: null, trim: true, uppercase: true },
+        /** Delivery fee a free-delivery hotel promo waived (deliveryFee is then 0). */
+        deliveryFeeWaived: { type: Number, default: 0, min: 0 },
+        /** Part of deliveryFeeWaived the restaurant bears, per Merchant Program settings. */
+        deliveryFeeWaivedRestaurantShare: { type: Number, default: 0, min: 0 },
         total: { type: Number, required: true, min: 0 },
         currency: { type: String, default: 'INR' },
         /** Straight-line restaurant ↔ customer km (fee calculation) */
@@ -143,7 +147,8 @@ const dispatchSchema = new mongoose.Schema(
         modeAtCreation: { type: String, enum: ['auto'], default: 'auto' },
         status: {
             type: String,
-            enum: ['unassigned', 'assigned', 'accepted', 'rejected', 'cancelled'],
+            // 'in_house': delivered by the hotel's own staff (in-hotel orders); never dispatched to riders.
+            enum: ['unassigned', 'assigned', 'accepted', 'rejected', 'cancelled', 'in_house'],
             default: 'unassigned'
         },
         deliveryPartnerId: { type: mongoose.Schema.Types.ObjectId, ref: 'FoodDeliveryPartner', default: null },
@@ -286,6 +291,47 @@ const orderSchema = new mongoose.Schema(
             type: mongoose.Schema.Types.ObjectId,
             ref: 'FoodTransaction',
             index: true
+        },
+        /**
+         * 'STANDARD'      - placed by a customer in the app.
+         * 'MERCHANT_SELF' - placed by a verified merchant for a guest inside their own hotel.
+         */
+        orderType: {
+            type: String,
+            enum: ['STANDARD', 'MERCHANT_SELF'],
+            default: 'STANDARD',
+            index: true
+        },
+        /** Set when the order is for a room/table inside the restaurant's own hotel. */
+        inHotel: {
+            type: new mongoose.Schema(
+                {
+                    restaurantId: { type: mongoose.Schema.Types.ObjectId, ref: 'FoodRestaurant' },
+                    spotId: { type: mongoose.Schema.Types.ObjectId, ref: 'FoodHotelSpot', default: null },
+                    spotLabel: { type: String, default: '' },
+                    verifiedBy: { type: String, enum: ['qr', 'gps', 'merchant'] },
+                    distanceMeters: { type: Number, default: null },
+                    /** true: hotel staff carry it to the room, no rider is dispatched. */
+                    deliveredByHotelStaff: { type: Boolean, default: false }
+                },
+                { _id: false }
+            ),
+            default: undefined
+        },
+        /** MERCHANT_SELF orders only: how the guest paid and the commission applied. */
+        selfOrder: {
+            type: new mongoose.Schema(
+                {
+                    placedByRestaurantId: { type: mongoose.Schema.Types.ObjectId, ref: 'FoodRestaurant' },
+                    paymentMode: { type: String, enum: ['cash', 'upi', 'room_bill'] },
+                    commissionMode: { type: String, enum: ['platform_cut', 'merchant_earns'] },
+                    commissionPercent: { type: Number, default: 0 },
+                    commissionAmount: { type: Number, default: 0 },
+                    settledAt: { type: Date, default: null }
+                },
+                { _id: false }
+            ),
+            default: undefined
         },
         items: {
             type: [orderItemSchema],

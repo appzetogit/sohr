@@ -16,6 +16,9 @@ import { fetchDrivingRoute } from '../utils/googleMaps.js';
 import { attachOutletTimingsToRestaurants } from '../../restaurant/services/outletTimings.service.js';
 import { getRestaurantAvailabilityStatus } from '../../restaurant/helpers/restaurantAvailability.helper.js';
 import { resolveOrderCartItems } from '../helpers/order-cart-items.helper.js';
+import { goLiveBlockReason } from '../../merchant/services/kyc.service.js';
+import { checkInsideHotel } from '../../merchant/services/hotel.service.js';
+import { getMerchantProgramSettings } from '../../merchant/services/programSettings.service.js';
 
 const round2 = (value) => Math.round((Number(value) || 0) * 100) / 100;
 
@@ -67,12 +70,15 @@ export async function loadRestaurantForOrdering(restaurantId) {
 
   const doc = await FoodRestaurant.findById(restaurantId)
     .select(
-      'status restaurantName zoneId location isAcceptingOrders outsideHoursOverride openingTime closingTime openDays deliveryTimings isActive',
+      'status restaurantName zoneId location isAcceptingOrders outsideHoursOverride openingTime closingTime openDays deliveryTimings isActive kyc.status',
     )
     .lean();
 
   if (!doc) throw new ValidationError('Restaurant not found');
   if (doc.status !== 'approved') throw new ValidationError('Restaurant not available');
+  // Admin can require merchant verification before a restaurant takes orders.
+  const kycBlock = await goLiveBlockReason(doc);
+  if (kycBlock) throw new ValidationError(kycBlock);
 
   const [withTimings] = await attachOutletTimingsToRestaurants([doc], {
     useDefaults: false,
@@ -377,11 +383,32 @@ export async function calculateOrderPricing(userId, dto, options = {}) {
   }
 
   const deliveryFeeResult = resolveUserDeliveryFee(feeSettings, { subtotal, distanceKm });
-  const deliveryFee = round2(deliveryFeeResult.deliveryFee);
+  let deliveryFee = round2(deliveryFeeResult.deliveryFee);
   distanceKm = deliveryFeeResult.distanceKm ?? distanceKm;
+
+  // In-hotel ordering: a scanned room/table QR (or live GPS, per admin settings)
+  // puts the customer inside this restaurant's hotel. Checked once and reused for
+  // the coupon below. Never blocks a normal order: a failed check just means the
+  // order is not in-hotel.
+  let hotelCheck = null;
+  const ensureHotelCheck = async (radiusMeters) => {
+    if (!hotelCheck || (radiusMeters && !hotelCheck.ok)) {
+      hotelCheck = await checkInsideHotel({
+        userId,
+        restaurant,
+        hotelSessionToken: dto.hotelSessionToken,
+        deviceLocation: dto.deviceLocation,
+        radiusMeters,
+      });
+    }
+    return hotelCheck;
+  };
+  if (dto.hotelSessionToken) await ensureHotelCheck();
 
   let discount = 0;
   let appliedCoupon = null;
+  let couponError = null;
+  let couponFreeDelivery = false;
   const codeRaw = dto.couponCode
     ? String(dto.couponCode).trim().toUpperCase()
     : "";
@@ -439,7 +466,7 @@ export async function calculateOrderPricing(userId, dto, options = {}) {
         }
       }
 
-      const allowed =
+      let allowed =
         statusOk &&
         startOk &&
         endOk &&
@@ -449,7 +476,22 @@ export async function calculateOrderPricing(userId, dto, options = {}) {
         perUserOk &&
         firstOrderOk;
 
+      // Hotel-only coupon: valid only for its hotel, and only while the customer is inside it.
+      if (allowed && offer.locationLock?.enabled) {
+        if (String(offer.locationLock.restaurantId || '') !== String(dto.restaurantId || '')) {
+          allowed = false;
+          couponError = 'This code is valid only at the hotel it was issued for.';
+        } else {
+          const check = await ensureHotelCheck(offer.locationLock.radiusMeters);
+          if (!check.ok) {
+            allowed = false;
+            couponError = check.reason;
+          }
+        }
+      }
+
       if (allowed) {
+        couponFreeDelivery = offer.freeDelivery === true;
         if (offer.discountType === "percentage") {
           const raw = subtotal * (Number(offer.discountValue) / 100);
           const capped = Number(offer.maxDiscount)
@@ -464,6 +506,40 @@ export async function calculateOrderPricing(userId, dto, options = {}) {
         }
         appliedCoupon = { code: codeRaw, discount };
       }
+    }
+  }
+
+  // In-hotel orders carried by hotel staff need no rider, so there is no delivery fee
+  // to charge. A free-delivery hotel promo waives the fee even when a rider delivers;
+  // who bears that cost comes from the Merchant Program settings.
+  let deliveryFeeWaived = 0;
+  let deliveryFeeWaivedRestaurantShare = 0;
+  let inHotel = null;
+  if (hotelCheck?.ok) {
+    const programSettings = await getMerchantProgramSettings();
+    const byStaff = programSettings.hotel.inHotelDeliveryBy === 'hotel_staff';
+    inHotel = {
+      restaurantId: String(restaurant._id),
+      spotId: hotelCheck.spotId,
+      spotLabel: hotelCheck.spotLabel || '',
+      verifiedBy: hotelCheck.verifiedBy,
+      distanceMeters: hotelCheck.distanceMeters,
+      deliveredByHotelStaff: byStaff,
+    };
+    if (byStaff && deliveryFee > 0) {
+      deliveryFeeWaived = deliveryFee;
+      deliveryFee = 0;
+    } else if (couponFreeDelivery && deliveryFee > 0) {
+      const funding = programSettings.hotel.freeDeliveryFundedBy;
+      const restaurantPct =
+        funding === 'restaurant'
+          ? 100
+          : funding === 'split'
+            ? 100 - Number(programSettings.hotel.freeDeliveryPlatformSharePercent || 0)
+            : 0;
+      deliveryFeeWaived = deliveryFee;
+      deliveryFeeWaivedRestaurantShare = round2((deliveryFee * restaurantPct) / 100);
+      deliveryFee = 0;
     }
   }
 
@@ -500,6 +576,9 @@ export async function calculateOrderPricing(userId, dto, options = {}) {
     currency: "INR",
     couponCode: appliedCoupon?.code || codeRaw || null,
     appliedCoupon,
+    couponError,
+    deliveryFeeWaived,
+    deliveryFeeWaivedRestaurantShare,
     distanceKm: Number.isFinite(distanceKm) ? Number(distanceKm.toFixed(2)) : null,
     roadDistanceKm: Number.isFinite(distanceKm) ? Number(distanceKm.toFixed(2)) : null,
     straightLineDistanceKm: Number.isFinite(straightLineKm)
@@ -547,5 +626,7 @@ export async function calculateOrderPricing(userId, dto, options = {}) {
           : null,
       },
     },
+    // Set when the customer is verified inside this restaurant's hotel (QR / GPS).
+    inHotel,
   };
 }

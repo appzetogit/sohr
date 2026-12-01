@@ -27,6 +27,15 @@ const statusMeta = {
   },
 };
 
+const EARNINGS_PAGE_SIZE = 20;
+
+const firstName = (name) => String(name || "").trim().split(/\s+/)[0] || "Friend";
+
+const formatMoney = (value) => {
+  const n = Number(value) || 0;
+  return Number.isInteger(n) ? String(n) : n.toFixed(2);
+};
+
 export default function ReferEarn() {
   const { userProfile } = useProfile();
   const companyName = useCompanyName();
@@ -41,6 +50,48 @@ export default function ReferEarn() {
     rejectedCount: 0,
   });
   const [invitedFriends, setInvitedFriends] = useState([]);
+  // Per-order commission earned from friends' orders.
+  const [earnings, setEarnings] = useState({
+    program: null,
+    totalEarned: 0,
+    earningOrders: 0,
+    items: [],
+    page: 1,
+    pages: 1,
+  });
+  const [loadingEarnings, setLoadingEarnings] = useState(false);
+
+  const loadEarnings = async (page = 1) => {
+    setLoadingEarnings(true);
+    try {
+      const res = await userAPI.getReferralEarnings({ page, limit: EARNINGS_PAGE_SIZE });
+      const data = res?.data?.data || {};
+      const nextItems = Array.isArray(data.items) ? data.items : [];
+      const pagination = data.pagination || {};
+      const pages =
+        Number(pagination.pages) ||
+        Number(pagination.totalPages) ||
+        (Number(pagination.total) ? Math.ceil(Number(pagination.total) / EARNINGS_PAGE_SIZE) : 1);
+      setEarnings((prev) => ({
+        program: data.program || null,
+        totalEarned: Number(data.totalEarned) || 0,
+        earningOrders: Number(data.earningOrders) || 0,
+        items: page > 1 ? [...prev.items, ...nextItems] : nextItems,
+        page,
+        pages: pages || 1,
+      }));
+    } catch (error) {
+      if (page > 1) {
+        toast.error(error?.response?.data?.message || "Failed to load more earnings");
+      }
+    } finally {
+      setLoadingEarnings(false);
+    }
+  };
+
+  useEffect(() => {
+    loadEarnings(1);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -134,6 +185,16 @@ export default function ReferEarn() {
             <p className="text-sm text-gray-600 dark:text-gray-300">
               Invite friends and earn when they sign up.
             </p>
+            {earnings.program?.enabled ? (
+              <p className="mt-1 text-sm font-semibold text-[#EB590E]">
+                Earn {Number(earnings.program.percent) || 0}% on every order your friends place
+                {Number(earnings.program.validityDays) > 0 ? (
+                  <span className="block text-[11px] font-normal text-gray-500 dark:text-gray-400">
+                    For {Number(earnings.program.validityDays)} days after they join
+                  </span>
+                ) : null}
+              </p>
+            ) : null}
             <div className="mt-3 grid grid-cols-2 gap-2">
               <div className="rounded-xl bg-gray-50 dark:bg-gray-800/50 p-3">
                 <p className="text-[11px] text-gray-500 dark:text-gray-400">Reward per invite</p>
@@ -187,6 +248,84 @@ export default function ReferEarn() {
             </CardContent>
           </Card>
         </div>
+
+        {earnings.program?.enabled ? (
+          <Card className="bg-white dark:bg-[#1a1a1a] rounded-2xl border-0 dark:border-gray-800 shadow-sm mb-3">
+            <CardContent className="p-4">
+              <div className="flex items-start justify-between gap-3 mb-3">
+                <div>
+                  <h2 className="text-sm font-semibold text-gray-900 dark:text-white">Order Earnings</h2>
+                  <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
+                    {earnings.earningOrders} order{earnings.earningOrders === 1 ? "" : "s"} from friends
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="text-[11px] text-gray-500 dark:text-gray-400">Total earned</p>
+                  <p className="text-lg font-bold text-green-600 dark:text-green-400">
+                    {"₹"}{formatMoney(earnings.totalEarned)}
+                  </p>
+                </div>
+              </div>
+
+              {earnings.items.length === 0 ? (
+                <p className="text-sm text-gray-500 dark:text-gray-400">
+                  {loadingEarnings ? "Loading earnings..." : "No order earnings yet."}
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {earnings.items.map((item) => {
+                    const reversed = item?.status === "reversed";
+                    const date = item?.date ? new Date(item.date) : null;
+                    const dateText = date && !Number.isNaN(date.getTime()) ? date.toLocaleDateString() : "";
+                    return (
+                      <div
+                        key={item?.id || item?.orderId}
+                        className="flex items-center justify-between gap-3 rounded-xl border border-gray-200 dark:border-gray-800 px-3 py-2.5"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-gray-900 dark:text-white truncate">
+                            {firstName(item?.friendName)}
+                          </p>
+                          <p className="text-[11px] text-gray-500 dark:text-gray-400 truncate">
+                            Order #{item?.orderDisplayId || item?.orderId || "-"}
+                            {dateText ? ` · ${dateText}` : ""}
+                          </p>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <p
+                            className={`text-sm font-semibold ${
+                              reversed
+                                ? "text-gray-400 line-through"
+                                : "text-green-600 dark:text-green-400"
+                            }`}
+                          >
+                            {reversed ? "" : "+"}{"₹"}{formatMoney(item?.amount)}
+                          </p>
+                          {reversed ? (
+                            <p className="text-[10px] font-medium text-red-500">refunded</p>
+                          ) : Number(item?.percent) > 0 ? (
+                            <p className="text-[10px] text-gray-500 dark:text-gray-400">{Number(item.percent)}%</p>
+                          ) : null}
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {earnings.page < earnings.pages ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      disabled={loadingEarnings}
+                      onClick={() => loadEarnings(earnings.page + 1)}
+                      className="w-full h-9 text-sm text-[#EB590E]"
+                    >
+                      {loadingEarnings ? "Loading..." : "Load more"}
+                    </Button>
+                  ) : null}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        ) : null}
 
         <Card className="bg-white dark:bg-[#1a1a1a] rounded-2xl border-0 dark:border-gray-800 shadow-sm">
           <CardContent className="p-4">

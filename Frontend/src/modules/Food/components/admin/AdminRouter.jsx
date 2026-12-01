@@ -20,6 +20,9 @@ const OrderDetectDelivery = lazy(() => import("@food/pages/admin/OrderDetectDeli
 const Category = lazy(() => import("@food/pages/admin/categories/Category"));
 const FeeSettings = lazy(() => import("@food/pages/admin/fee-settings/FeeSettings"));
 const ReferralSettings = lazy(() => import("@food/pages/admin/referral-settings/ReferralSettings"));
+const ReferralEarnings = lazy(() => import("@food/pages/admin/referral-settings/ReferralEarnings"));
+const MerchantProgramSettings = lazy(() => import("@food/pages/admin/merchant-program/MerchantProgramSettings"));
+const MerchantKyc = lazy(() => import("@food/pages/admin/merchant-program/MerchantKyc"));
 // Restaurant Management
 const ZoneSetup = lazy(() => import("@food/pages/admin/restaurant/ZoneSetup"));
 const AddZone = lazy(() => import("@food/pages/admin/restaurant/AddZone"));
@@ -282,6 +285,9 @@ export default function AdminRouter() {
             <Route path="fee-settings" element={<FeeSettings />} />
             <Route path="payment-gateway" element={<PaymentGateway />} />
             <Route path="referral-settings" element={<ReferralSettings />} />
+            <Route path="referral-earnings" element={<ReferralEarnings />} />
+            <Route path="merchant-program" element={<MerchantProgramSettings />} />
+            <Route path="merchant-kyc" element={<MerchantKyc />} />
             <Route path="foods" element={<FoodsList />} />
             <Route path="food/list" element={<FoodsList />} />
             <Route path="addons" element={<AddonsList />} />

@@ -18,7 +18,10 @@ const createOfferSchema = z.object({
     perUserLimit: z.number().min(0).optional(),
     isFirstOrderOnly: z.boolean().optional(),
     adminBearPercentage: z.number().min(0).max(100).optional(),
-    restaurantBearPercentage: z.number().min(0).max(100).optional()
+    restaurantBearPercentage: z.number().min(0).max(100).optional(),
+    hotelOnly: z.boolean().optional(),
+    radiusMeters: z.number().min(10).max(2000).optional(),
+    freeDelivery: z.boolean().optional()
 });
 
 export const validateCreateOfferDto = (body) => {
@@ -41,7 +44,18 @@ export const validateCreateOfferDto = (body) => {
         perUserLimit: body?.perUserLimit !== undefined ? Number(body.perUserLimit) : undefined,
         isFirstOrderOnly: body?.isFirstOrderOnly !== undefined ? Boolean(body.isFirstOrderOnly) : undefined,
         adminBearPercentage: body?.adminBearPercentage !== undefined ? Number(body.adminBearPercentage) : undefined,
-        restaurantBearPercentage: body?.restaurantBearPercentage !== undefined ? Number(body.restaurantBearPercentage) : undefined
+        restaurantBearPercentage: body?.restaurantBearPercentage !== undefined ? Number(body.restaurantBearPercentage) : undefined,
+        hotelOnly:
+            body?.hotelOnly !== undefined
+                ? body.hotelOnly === true || body.hotelOnly === 'true'
+                : body?.locationLock?.enabled !== undefined
+                    ? body.locationLock.enabled === true
+                    : undefined,
+        radiusMeters: (() => {
+            const raw = body?.radiusMeters ?? body?.locationLock?.radiusMeters;
+            return raw === undefined || raw === null || raw === '' ? undefined : Number(raw);
+        })(),
+        freeDelivery: body?.freeDelivery !== undefined ? body.freeDelivery === true || body.freeDelivery === 'true' : undefined
     };
 
     const result = createOfferSchema.safeParse(normalized);
@@ -112,7 +126,21 @@ export const validateCreateOfferDto = (body) => {
         perUserLimit: result.data.perUserLimit,
         isFirstOrderOnly: result.data.isFirstOrderOnly,
         adminBearPercentage,
-        restaurantBearPercentage
+        restaurantBearPercentage,
+        // A hotel-only coupon is locked to exactly one restaurant: the hotel itself.
+        locationLock: result.data.hotelOnly
+            ? (() => {
+                if (restaurantIds.length !== 1) {
+                    throw new ValidationError('A hotel-only coupon must be for exactly one restaurant (the hotel)');
+                }
+                return {
+                    enabled: true,
+                    restaurantId: restaurantIds[0],
+                    radiusMeters: result.data.radiusMeters ?? null
+                };
+            })()
+            : { enabled: false, restaurantId: null, radiusMeters: null },
+        freeDelivery: result.data.freeDelivery === true
     };
 };
 

@@ -2284,6 +2284,28 @@ export async function getReferralSettings() {
     return { referralSettings: doc || null };
 }
 
+const REFERRAL_COMMISSION_FIELDS = [
+    'orderCommissionEnabled',
+    'orderCommissionPercent',
+    'orderCommissionFundedBy',
+    'orderCommissionValidityDays',
+    'orderCommissionMaxOrders',
+    'orderCommissionMaxPerOrder',
+    'orderCommissionMaxPerReferee',
+    'orderCommissionMinOrderValue',
+    'orderCommissionReverseOnRefund',
+    'orderCommissionAllowNegativeBalance'
+];
+
+/** Per-order referral commission fields from an already-validated body. */
+function pickReferralCommissionFields(body = {}) {
+    const out = {};
+    for (const key of REFERRAL_COMMISSION_FIELDS) {
+        if (body[key] !== undefined) out[key] = body[key];
+    }
+    return out;
+}
+
 export async function upsertReferralSettings(body = {}) {
     const existing = await FoodReferralSettings.findOne({ isActive: true }).sort({ createdAt: -1 });
     if (existing) {
@@ -2296,6 +2318,7 @@ export async function upsertReferralSettings(body = {}) {
         if (body.referralLinkUser !== undefined) $set.referralLinkUser = String(body.referralLinkUser || '').trim();
         if (body.referralLinkDelivery !== undefined) $set.referralLinkDelivery = String(body.referralLinkDelivery || '').trim();
         if (body.isActive !== undefined) $set.isActive = Boolean(body.isActive);
+        Object.assign($set, pickReferralCommissionFields(body));
 
         if (!Object.keys($set).length) return existing.toObject();
         const updated = await FoodReferralSettings.findByIdAndUpdate(existing._id, { $set }, { new: true }).lean();
@@ -2309,6 +2332,7 @@ export async function upsertReferralSettings(body = {}) {
         referralLimitDelivery: Math.max(0, Number(body.referralLimitDelivery) || 0),
         referralLinkUser: String(body.referralLinkUser || '').trim(),
         referralLinkDelivery: String(body.referralLinkDelivery || '').trim(),
+        ...pickReferralCommissionFields(body),
         isActive: body.isActive !== false
     });
     return created.toObject();
@@ -4406,7 +4430,10 @@ export async function getAllOffers(_query = {}) {
             restaurantScope: o.restaurantScope,
             createdByRole: o.createdByRole || 'ADMIN',
             adminBearPercentage: Number(o.adminBearPercentage ?? (o.createdByRole === 'RESTAURANT' ? 0 : 100)),
-            restaurantBearPercentage: Number(o.restaurantBearPercentage ?? (o.createdByRole === 'RESTAURANT' ? 100 : 0))
+            restaurantBearPercentage: Number(o.restaurantBearPercentage ?? (o.createdByRole === 'RESTAURANT' ? 100 : 0)),
+            hotelOnly: o.locationLock?.enabled === true,
+            radiusMeters: o.locationLock?.radiusMeters ?? null,
+            freeDelivery: o.freeDelivery === true
         };
     });
 
@@ -4417,6 +4444,10 @@ export async function createAdminOffer(body) {
     const existing = await FoodOffer.findOne({ couponCode: body.couponCode }).lean();
     if (existing) {
         throw new ValidationError('Coupon code already exists');
+    }
+    if (body.locationLock?.enabled) {
+        const { assertHotelPromoAllowed } = await import('../../merchant/services/hotel.service.js');
+        await assertHotelPromoAllowed('ADMIN', body);
     }
 
     const doc = await FoodOffer.create({
@@ -4438,7 +4469,9 @@ export async function createAdminOffer(body) {
         showInCart: true,
         createdByRole: 'ADMIN',
         adminBearPercentage: body.adminBearPercentage ?? 100,
-        restaurantBearPercentage: body.restaurantBearPercentage ?? 0
+        restaurantBearPercentage: body.restaurantBearPercentage ?? 0,
+        locationLock: body.locationLock,
+        freeDelivery: body.freeDelivery === true
     });
 
     const selectedRestaurantIds = doc.restaurantScope === 'selected'

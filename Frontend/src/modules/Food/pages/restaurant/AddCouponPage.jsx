@@ -9,10 +9,13 @@ import {
   Percent,
   IndianRupee,
   Tag,
-  Loader2
+  Loader2,
+  Hotel
 } from "lucide-react"
 import { restaurantAPI } from "@food/api"
 import { toast } from "sonner"
+import { Switch } from "@food/components/ui/switch"
+import { BUSINESS_VERIFICATION_PATH } from "@food/components/restaurant/MerchantProgramNotice"
 
 export default function AddCouponPage(props) {
   const { mode = "create" } = props || {}
@@ -34,9 +37,25 @@ export default function AddCouponPage(props) {
     perUserLimit: "",
     startDate: "",
     endDate: "",
+    hotelOnly: false,
+    radiusMeters: "",
+    freeDelivery: false,
   })
 
   const [errors, setErrors] = useState({})
+  const [program, setProgram] = useState(null)
+
+  useEffect(() => {
+    let cancelled = false
+    restaurantAPI.getMerchantProgram()
+      .then((res) => { if (!cancelled) setProgram(res?.data?.data || null) })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [])
+
+  const hotelPromosAvailable = Boolean(program?.hotel?.enabled && program?.hotel?.merchantCanCreatePromos)
+  const kycApproved = program?.kyc?.kyc?.status === "approved"
+  const maxHotelPercent = Number(program?.hotel?.maxMerchantDiscountPercent) || 0
   const today = new Date()
   const todayDateString = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`
 
@@ -73,6 +92,14 @@ export default function AddCouponPage(props) {
       e.startDate = "Start date cannot be in the past"
     if (formData.startDate && formData.endDate && new Date(formData.startDate) > new Date(formData.endDate))
       e.endDate = "End date must be after start date"
+    if (formData.hotelOnly) {
+      if (formData.discountType === "percentage" && maxHotelPercent > 0 && Number(formData.discountValue) > maxHotelPercent)
+        e.discountValue = `Hotel-only coupons can give at most ${maxHotelPercent}% off`
+      if (formData.radiusMeters !== "" && formData.radiusMeters !== null) {
+        const r = Number(formData.radiusMeters)
+        if (!Number.isFinite(r) || r < 10 || r > 2000) e.radiusMeters = "Radius must be between 10 and 2000 metres"
+      }
+    }
     setErrors(e)
     return Object.keys(e).length === 0
   }
@@ -91,7 +118,12 @@ export default function AddCouponPage(props) {
         perUserLimit: formData.perUserLimit ? Number(formData.perUserLimit) : undefined,
         startDate: formData.startDate || undefined,
         endDate: formData.endDate || undefined,
-        status: "active"
+        status: "active",
+        freeDelivery: Boolean(formData.freeDelivery),
+      }
+      if (hotelPromosAvailable && formData.hotelOnly) {
+        payload.hotelOnly = true
+        if (formData.radiusMeters !== "") payload.radiusMeters = Number(formData.radiusMeters)
       }
       await restaurantAPI.createMyOffer(payload)
       toast.success("Coupon created successfully!")
@@ -274,6 +306,79 @@ export default function AddCouponPage(props) {
               />
             </div>
           </div>
+        </div>
+
+        {/* Delivery & hotel */}
+        <div className="bg-white border border-gray-200 rounded-lg p-4 space-y-4">
+          <h2 className="text-sm font-bold text-gray-900 uppercase tracking-wide">Delivery & Hotel</h2>
+
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-sm font-semibold text-gray-700">Free delivery</p>
+              <p className="text-xs text-gray-500">Customer pays no delivery fee with this coupon</p>
+            </div>
+            <Switch
+              checked={formData.freeDelivery}
+              onCheckedChange={(v) => set("freeDelivery", v)}
+              className="data-[state=checked]:bg-green-600 data-[state=unchecked]:bg-gray-300"
+            />
+          </div>
+
+          {hotelPromosAvailable && (
+            <div className="border-t border-gray-100 pt-4 space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-2">
+                  <Hotel className="w-4 h-4 text-gray-500 mt-0.5 shrink-0" />
+                  <div>
+                    <p className="text-sm font-semibold text-gray-700">Valid only inside my hotel</p>
+                    <p className="text-xs text-gray-500">Only guests ordering from your rooms and tables can use it</p>
+                  </div>
+                </div>
+                <Switch
+                  checked={formData.hotelOnly}
+                  disabled={!kycApproved}
+                  onCheckedChange={(v) => set("hotelOnly", v)}
+                  className="data-[state=checked]:bg-green-600 data-[state=unchecked]:bg-gray-300"
+                />
+              </div>
+
+              {!kycApproved && (
+                <p className="text-xs text-amber-800 bg-amber-50 rounded-lg px-3 py-2">
+                  Complete business verification first to create hotel-only coupons.{" "}
+                  <button
+                    type="button"
+                    onClick={() => navigate(BUSINESS_VERIFICATION_PATH)}
+                    className="font-semibold underline underline-offset-2"
+                  >
+                    Verify now
+                  </button>
+                </p>
+              )}
+
+              {formData.hotelOnly && kycApproved && (
+                <>
+                  {maxHotelPercent > 0 && (
+                    <p className="text-xs text-gray-500">
+                      Percentage discount on hotel-only coupons is capped at {maxHotelPercent}%.
+                    </p>
+                  )}
+                  <div>
+                    <FieldLabel>Radius around hotel (metres)</FieldLabel>
+                    <input
+                      type="number"
+                      min={10}
+                      max={2000}
+                      value={formData.radiusMeters}
+                      onChange={(e) => set("radiusMeters", e.target.value)}
+                      placeholder={program?.hotel?.defaultRadiusMeters ? `Default ${program.hotel.defaultRadiusMeters}` : "Optional (10 to 2000)"}
+                      className={inputCls("radiusMeters")}
+                    />
+                    <ErrorMsg field="radiusMeters" />
+                  </div>
+                </>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Validity */}

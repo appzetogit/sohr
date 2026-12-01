@@ -16,6 +16,7 @@ import {
   syncCartPreferenceKeys,
   writeAutoCouponState,
 } from "@food/utils/autoCoupon"
+import { getHotelSessionForRestaurant } from "@food/utils/hotelSession"
 
 const formatAddressForPricing = (address) => {
   if (!address || typeof address !== "object") return null
@@ -63,12 +64,15 @@ async function validateCouponWithBackend({
   couponCode,
   deliveryMode = "basic",
 }) {
+  // Room/table QR session lets hotel-only coupons be auto-applied (no GPS prompt here).
+  const hotelSession = getHotelSessionForRestaurant(restaurantId)
   const response = await orderAPI.calculateOrder({
     items: buildCartItemsForPricing(cart),
     restaurantId,
     deliveryAddress,
     couponCode,
     deliveryMode,
+    ...(hotelSession?.token ? { hotelSessionToken: hotelSession.token } : {}),
   })
   const pricing = response?.data?.data?.pricing
   if (!pricing?.appliedCoupon) return null

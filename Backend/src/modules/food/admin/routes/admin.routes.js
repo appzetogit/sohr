@@ -27,6 +27,7 @@ import { requireAdminPermission, requireAnyAdminPermission } from '../../../../c
 import * as driverRegField from '../../delivery/controllers/driverRegistrationField.controller.js';
 import * as cashbackSettings from '../controllers/cashbackSettings.controller.js';
 import * as restaurantAppBanner from '../controllers/restaurantAppBanner.controller.js';
+import { merchantAdminRouter } from '../../merchant/routes/merchant.routes.js';
 
 const router = express.Router();
 
@@ -79,6 +80,8 @@ const resolveSectionFromRequest = (path = '', method = '') => {
     ) return 'restaurant_management';
     if (path.startsWith('/categories') || path.startsWith('/addons') || path.startsWith('/foods')) return 'food_management';
     if (path.startsWith('/offers')) return 'promotions_management';
+    if (path.startsWith('/merchant-program') || path.startsWith('/merchant-kyc')) return 'restaurant_management';
+    if (path.startsWith('/referral-earnings')) return 'referral_rewards';
     if (path.startsWith('/orders') || path.startsWith('/order-detect-delivery')) return 'order_management';
     if (path.startsWith('/delivery')) return 'delivery_management';
     if (path.startsWith('/withdrawals')) return 'transaction_management';
@@ -339,6 +342,9 @@ router.put('/cashback-settings', cashbackSettings.upsertCashbackSettingsControll
 // ----- Referral Settings -----
 router.get('/referral-settings', adminController.getReferralSettings);
 router.put('/referral-settings', adminController.createOrUpdateReferralSettings);
+
+// ----- Merchant program (hotel promos, merchant KYC, guest self-orders) + referral earnings -----
+router.use(merchantAdminRouter);
 
 // ----- Business Settings -----
 router.get('/business-settings/public', businessSettingsController.getBusinessSettings); // Public endpoint

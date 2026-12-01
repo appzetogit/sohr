@@ -60,7 +60,9 @@ const foodTransactionSchema = new mongoose.Schema({
     // Financial Breakdown (The Split)
     amounts: {
         totalCustomerPaid: { type: Number, required: true, min: 0 },
-        restaurantShare: { type: Number, required: true, min: 0 },
+        // Negative only for merchant self-orders under 'platform_cut': the merchant
+        // collected the money and owes the platform its commission.
+        restaurantShare: { type: Number, required: true },
         restaurantCommission: { type: Number, required: true, min: 0 },
         riderShare: { type: Number, required: true, min: 0 },
         // Can be negative when discounts/rider pay exceed platform income; store the real value.
@@ -69,7 +71,10 @@ const foodTransactionSchema = new mongoose.Schema({
         adminDiscountShare: { type: Number, default: 0, min: 0 },
         restaurantDiscountShare: { type: Number, default: 0, min: 0 },
         discountAdminBearPercentage: { type: Number, default: 0, min: 0, max: 100 },
-        discountRestaurantBearPercentage: { type: Number, default: 0, min: 0, max: 100 }
+        discountRestaurantBearPercentage: { type: Number, default: 0, min: 0, max: 100 },
+        /** Per-order referral commission paid to the referrer (see FoodReferralEarning). */
+        referralCommission: { type: Number, default: 0, min: 0 },
+        referralCommissionFundedBy: { type: String, enum: ['platform', 'restaurant', ''], default: '' }
     },
 
     // Gateway / Provider Metadata

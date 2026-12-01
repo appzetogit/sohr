@@ -128,6 +128,30 @@ export async function createInitialTransaction(order) {
     restaurantNet -= restaurantDiscountShare;
     platformNetProfit -= adminDiscountShare;
 
+    // Free-delivery hotel promo: the restaurant reimburses its share of the waived fee.
+    const waivedRestaurantShare = Number(order.pricing?.deliveryFeeWaivedRestaurantShare) || 0;
+    if (waivedRestaurantShare > 0) {
+        restaurantNet -= waivedRestaurantShare;
+        platformNetProfit += waivedRestaurantShare;
+    }
+
+    // Merchant self-order: the merchant collected the guest's money directly, so the
+    // only money between platform and merchant is the commission. platform_cut makes
+    // the merchant's share negative (deducted from the next payout); merchant_earns
+    // makes it the commission the platform owes the merchant.
+    const isSelfOrder = order.orderType === 'MERCHANT_SELF' && order.selfOrder;
+    if (isSelfOrder) {
+        const commission = Number(order.selfOrder.commissionAmount) || 0;
+        const platformCut = order.selfOrder.commissionMode !== 'merchant_earns';
+        restaurantNet = platformCut ? -commission : commission;
+        platformNetProfit = platformCut ? commission : -commission;
+    }
+    // Self-orders record only the program commission (0 when the merchant earns it),
+    // never the restaurant's regular commission rule.
+    const ledgerCommission = isSelfOrder
+        ? (Number(order.pricing?.restaurantCommission) || 0)
+        : restaurantCommission;
+
     // Ensure nets are finite and rounded
     restaurantNet = Math.round((Number(restaurantNet) || 0) * 100) / 100;
     platformNetProfit = Math.round((Number(platformNetProfit) || 0) * 100) / 100;
@@ -164,7 +188,7 @@ export async function createInitialTransaction(order) {
             deliveryFee: deliveryFee,
             deliveryFeeGst: deliveryFeeGst,
             platformFee: platformFee,
-            restaurantCommission: restaurantCommission,
+            restaurantCommission: ledgerCommission,
             discount: discount,
             couponCode: couponCode ? String(couponCode).toUpperCase() : null,
             total: totalCustomerPaid,
@@ -172,8 +196,9 @@ export async function createInitialTransaction(order) {
         },
         amounts: {
             totalCustomerPaid: totalCustomerPaid,
-            restaurantShare: Math.max(0, restaurantNet),
-            restaurantCommission: restaurantCommission,
+            // Only self-orders may go negative (merchant owes the platform its commission).
+            restaurantShare: isSelfOrder ? restaurantNet : Math.max(0, restaurantNet),
+            restaurantCommission: ledgerCommission,
             riderShare: riderShare,
             platformNetProfit: platformNetProfit,
             taxAmount: tax,

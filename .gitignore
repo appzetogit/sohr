@@ -8,3 +8,6 @@ suvio-api.conf
 
 # Private server access notes (never commit)
 SERVER_NOTES.md
+
+# Private KYC documents (never commit, never serve statically)
+private_uploads/

@@ -26,6 +26,7 @@ const TableBookingSuccess = lazy(() => import("@food/pages/user/dining/TableBook
 const MyBookings = lazy(() => import("@food/pages/user/dining/MyBookings"))
 const SearchResults = lazy(() => import("@food/pages/user/search/ProfessionalSearch"))
 const ProductDetail = lazy(() => import("@food/pages/user/ProductDetail"))
+const HotelLanding = lazy(() => import("@food/pages/user/HotelLanding"))
 
 // Cart
 const Cart = lazy(() => import("@food/pages/user/cart/Cart"))
@@ -122,6 +123,9 @@ export default function UserRouter() {
           <Route path="restaurants/:slug" element={<RestaurantDetails />} />
           <Route path="search" element={<SearchResults />} />
           <Route path="product/:id" element={<ProductDetail />} />
+
+          {/* Hotel room/table QR landing — does its own login redirect so r/s/sig survive login */}
+          <Route path="hotel" element={<HotelLanding />} />
 
           {/* Cart - Now Public */}
           <Route path="cart" element={<Cart />} />

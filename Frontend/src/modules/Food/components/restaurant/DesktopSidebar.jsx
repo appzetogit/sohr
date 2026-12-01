@@ -22,8 +22,12 @@ import {
   Compass,
   Wallet,
   CreditCard,
+  ShieldCheck,
+  QrCode,
+  ConciergeBell,
 } from "lucide-react"
 import { restaurantAPI } from "@food/api"
+import { getKycStatusMeta } from "@food/components/restaurant/MerchantProgramNotice"
 import { getCompanyName, getModuleLogoUrl, getCachedSettings, loadBusinessSettings } from "@food/utils/businessSettings"
 import { logoutRestaurantSession } from "@food/utils/restaurantLogout"
 
@@ -61,6 +65,14 @@ const sections = [
     items: [
       { name: "Delivery settings", path: `${BASE}/delivery-settings`, icon: Truck },
       { name: "Zone setup", path: `${BASE}/zone-setup`, icon: MapPin },
+    ],
+  },
+  {
+    title: "HOTEL & VERIFICATION",
+    items: [
+      { name: "Business Verification", path: `${BASE}/business-verification`, icon: ShieldCheck, badge: "kyc" },
+      { name: "Hotel Rooms & QR", path: `${BASE}/hotel-spots`, icon: QrCode },
+      { name: "Guest Orders", path: `${BASE}/guest-orders`, icon: ConciergeBell },
     ],
   },
   {
@@ -199,6 +211,20 @@ export default function DesktopSidebar() {
     fetchRestaurantData()
   }, [])
 
+  const [kycStatus, setKycStatus] = useState("")
+  useEffect(() => {
+    let cancelled = false
+    restaurantAPI.getMerchantProgram()
+      .then((res) => {
+        if (!cancelled) setKycStatus(res?.data?.data?.kyc?.kyc?.status || "")
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+    // Refresh the badge when the merchant moves between pages (e.g. after submitting KYC).
+  }, [location.pathname])
+
   const restaurantName = restaurantData?.name || companyName || "Restaurant"
   const ownerName =
     restaurantData?.ownerName ||
@@ -270,6 +296,11 @@ export default function DesktopSidebar() {
                           {item.name}
                         </span>
                       </div>
+                      {item.badge === "kyc" && kycStatus ? (
+                        <span className={`ml-2 shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded-full ${getKycStatusMeta(kycStatus).cls}`}>
+                          {getKycStatusMeta(kycStatus).short}
+                        </span>
+                      ) : null}
                     </NavLink>
                   </li>
                 )

@@ -5,6 +5,7 @@ import AnimatedPage from "@food/components/user/AnimatedPage"
 import { Card, CardHeader, CardTitle, CardContent, CardDescription } from "@food/components/ui/card"
 import { Button } from "@food/components/ui/button"
 import { setAuthData } from "@food/utils/auth"
+import { consumePostLoginRedirect } from "@food/utils/hotelSession"
 const debugLog = (...args) => {}
 const debugWarn = (...args) => {}
 const debugError = (...args) => {}
@@ -58,7 +59,7 @@ export default function AuthCallback() {
 
             // Redirect to home after short delay
             setTimeout(() => {
-              navigate("/food/user", { replace: true })
+              navigate(consumePostLoginRedirect() || "/food/user", { replace: true })
             }, 1000)
             return
           } catch (err) {

@@ -6,6 +6,7 @@ import { Input } from "@food/components/ui/input"
 import { Button } from "@food/components/ui/button"
 import apiClient, { authAPI } from "@food/api"
 import { setAuthData as setUserAuthData } from "@food/utils/auth"
+import { consumePostLoginRedirect } from "@food/utils/hotelSession"
 import { resolveDeviceFcmToken, registerWebPushForCurrentModule } from "@food/utils/firebaseMessaging"
 import { motion, AnimatePresence } from "framer-motion"
 import loginBanner from "@food/assets/loginbanner.png"
@@ -35,7 +36,7 @@ export default function OTP() {
     // Redirect to home if already authenticated
     const isAuthenticated = localStorage.getItem("user_authenticated") === "true"
     if (isAuthenticated) {
-      navigate("/food/user", { replace: true })
+      navigate(consumePostLoginRedirect() || "/food/user", { replace: true })
       return
     }
 
@@ -212,7 +213,7 @@ export default function OTP() {
       // Force sync after login (bypass throttle / recover after logout).
       await registerWebPushForCurrentModule("/food/user", { force: true }).catch(() => {})
       setSuccess(true)
-      setTimeout(() => navigate("/food/user"), 600)
+      setTimeout(() => navigate(consumePostLoginRedirect() || "/food/user"), 600)
     } catch (err) {
       const status = err?.response?.status
       let message = err?.response?.data?.message || err?.response?.data?.error || err?.message || "Verification failed."
@@ -257,7 +258,7 @@ export default function OTP() {
       window.dispatchEvent(new Event("userAuthChanged"))
       await registerWebPushForCurrentModule("/food/user", { force: true }).catch(() => {})
       setSuccess(true)
-      setTimeout(() => navigate("/food/user"), 600)
+      setTimeout(() => navigate(consumePostLoginRedirect() || "/food/user"), 600)
     } catch (err) {
       setError("Failed to complete registration. Please try again.")
     } finally {

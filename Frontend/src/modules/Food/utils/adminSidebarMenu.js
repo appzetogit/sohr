@@ -63,6 +63,18 @@ export const adminSidebarMenu = [
           { label: "Subscription Billing", path: "/admin/food/restaurants/subscription-history" },
         ],
       },
+      {
+        type: "link",
+        label: "Merchant Verification",
+        path: "/admin/food/merchant-kyc",
+        icon: "CheckCircle2",
+      },
+      {
+        type: "link",
+        label: "Merchant Program",
+        path: "/admin/food/merchant-program",
+        icon: "Building2",
+      },
     ],
   },
   {
@@ -112,6 +124,7 @@ export const adminSidebarMenu = [
     label: "REFERRAL & REWARDS",
     items: [
       { type: "link", label: "Referral Settings", path: "/admin/food/referral-settings", icon: "Gift" },
+      { type: "link", label: "Referral Earnings", path: "/admin/food/referral-earnings", icon: "IndianRupee" },
     ],
   },
   {

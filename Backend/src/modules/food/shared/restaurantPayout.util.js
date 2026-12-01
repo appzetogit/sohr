@@ -30,5 +30,10 @@ export function computeRestaurantOrderShare(order, tx = null, offers = [], resta
         ? storedRestaurantShare
         : subtotal + packagingFee - commission - restaurantDiscountShare;
 
+    // A merchant self-order under 'platform_cut' is negative on purpose: the merchant
+    // kept the guest's money, so the platform's commission comes off the next payout.
+    // (Only self-order transactions store a negative share, so that alone identifies
+    // them even when the caller did not select orderType.)
+    if (order?.orderType === 'MERCHANT_SELF' || storedRestaurantShare < 0) return payout;
     return Math.max(0, payout);
 }

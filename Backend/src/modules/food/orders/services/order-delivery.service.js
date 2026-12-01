@@ -20,6 +20,7 @@ import { fetchDrivingRoute } from '../utils/googleMaps.js';
 import * as foodTransactionService from './foodTransaction.service.js';
 import * as dispatchService from './order-dispatch.service.js';
 import * as paymentService from './order-payment.service.js';
+import { runPostDeliveryHooks } from './postDelivery.hooks.js';
 
 import {
   buildOrderIdentityFilter,
@@ -1218,10 +1219,8 @@ export async function completeDelivery(orderId, deliveryPartnerId, body = {}) {
     )
     .catch((e) => logger.warn(`referral credit hook failed: ${e?.message || e}`));
 
-  // Customer cashback on the delivered order. Idempotent per order, never throws.
-  import('../../user/services/cashback.service.js')
-    .then(({ awardOrderCashback }) => awardOrderCashback(String(order._id)))
-    .catch((e) => logger.warn(`cashback award hook failed: ${e?.message || e}`));
+  // Customer cashback + referrer's per-order commission. Idempotent per order, never throws.
+  runPostDeliveryHooks(order._id);
 
   const ledgerKind =
     payMethod === 'cash' && prevPayStatus === 'cod_pending'

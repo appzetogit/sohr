@@ -21,7 +21,19 @@ const foodOfferSchema = new mongoose.Schema(
         showInCart: { type: Boolean, default: true },
         createdByRole: { type: String, enum: ['ADMIN', 'RESTAURANT'], default: 'ADMIN', index: true },
         adminBearPercentage: { type: Number, default: 100, min: 0, max: 100 },
-        restaurantBearPercentage: { type: Number, default: 0, min: 0, max: 100 }
+        restaurantBearPercentage: { type: Number, default: 0, min: 0, max: 100 },
+        /**
+         * Hotel-locked promo: only valid when the customer is inside this restaurant's
+         * hotel (QR scan or live GPS, per Merchant Program settings).
+         */
+        locationLock: {
+            enabled: { type: Boolean, default: false },
+            restaurantId: { type: mongoose.Schema.Types.ObjectId, ref: 'FoodRestaurant', default: null },
+            /** null = use the admin default radius. */
+            radiusMeters: { type: Number, min: 10, max: 2000, default: null }
+        },
+        /** Waives the delivery fee when this coupon applies. */
+        freeDelivery: { type: Boolean, default: false }
     },
     { collection: 'food_offers', timestamps: true }
 );

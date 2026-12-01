@@ -2397,6 +2397,12 @@ export async function createRestaurantOffer(restaurantId, body) {
     if (existing) {
         throw new ValidationError('Coupon code already exists');
     }
+    // A merchant can only lock a coupon to its own hotel, within admin's rules.
+    if (body.locationLock?.enabled) {
+        body.locationLock.restaurantId = String(restaurantId);
+        const { assertHotelPromoAllowed } = await import('../../merchant/services/hotel.service.js');
+        await assertHotelPromoAllowed('RESTAURANT', body);
+    }
 
     const doc = await FoodOffer.create({
         couponCode: body.couponCode,
@@ -2416,7 +2422,11 @@ export async function createRestaurantOffer(restaurantId, body) {
         showInCart: true,
         createdByRole: 'RESTAURANT',
         adminBearPercentage: 0,
-        restaurantBearPercentage: 100
+        restaurantBearPercentage: 100,
+        locationLock: body.locationLock?.enabled
+            ? { enabled: true, restaurantId: new mongoose.Types.ObjectId(restaurantId), radiusMeters: body.locationLock.radiusMeters ?? null }
+            : { enabled: false, restaurantId: null, radiusMeters: null },
+        freeDelivery: body.freeDelivery === true
     });
 
     return doc;

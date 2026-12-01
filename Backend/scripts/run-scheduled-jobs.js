@@ -4,18 +4,21 @@ import { connectRedis, closeRedis } from '../src/config/redis.js';
 import { config } from '../src/config/env.js';
 import { expireExpiredOffers } from '../src/modules/food/admin/services/admin.service.js';
 import { syncExpiredFssaiNotifications } from '../src/modules/food/restaurant/services/fssaiExpiry.service.js';
+import { runAgreementExpiryCheck } from '../src/modules/food/merchant/services/kyc.service.js';
 import { runBillingCatchUp } from '../src/modules/food/restaurant/services/subscriptionBilling.service.js';
 import { logger } from '../src/utils/logger.js';
 
 let expireOffersInterval = null;
 let fssaiExpiryInterval = null;
 let subscriptionBillingInterval = null;
+let agreementExpiryInterval = null;
 
 const shutdown = async (signal) => {
     logger.info(`${signal} received, stopping scheduled jobs`);
     if (expireOffersInterval) clearInterval(expireOffersInterval);
     if (fssaiExpiryInterval) clearInterval(fssaiExpiryInterval);
     if (subscriptionBillingInterval) clearInterval(subscriptionBillingInterval);
+    if (agreementExpiryInterval) clearInterval(agreementExpiryInterval);
 
     try {
         await disconnectDB();
@@ -68,13 +71,24 @@ const start = async () => {
             }
         };
 
+        // Merchant KYC: hotel agreement expiry reminders and lock (Merchant Program settings).
+        const runAgreementExpiry = async () => {
+            try {
+                await runAgreementExpiryCheck();
+            } catch (err) {
+                logger.error(`Hotel agreement expiry check error: ${err.message}`);
+            }
+        };
+
         await runExpire();
         await runFssaiExpirySync();
         await runSubscriptionBilling();
+        await runAgreementExpiry();
 
         expireOffersInterval = setInterval(runExpire, 5 * 60 * 1000);
         fssaiExpiryInterval = setInterval(runFssaiExpirySync, 60 * 60 * 1000);
         subscriptionBillingInterval = setInterval(runSubscriptionBilling, 6 * 60 * 60 * 1000);
+        agreementExpiryInterval = setInterval(runAgreementExpiry, 6 * 60 * 60 * 1000);
 
         logger.info('Scheduled jobs runner started');
     } catch (err) {

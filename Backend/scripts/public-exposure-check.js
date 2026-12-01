@@ -32,6 +32,7 @@ const FORBIDDEN = [
   'subscriptionAutoDeductedAmount', 'subscriptionStatus', 'subscriptionPlan',
   'onboardingFeeAmount', 'onboardingFeePaid', 'onboardingFeePaymentId',
   'onboardingFeePaymentOrderId', 'onboardingFeePaymentSignature',
+  'kyc', 'ownerPanNumber', 'ownerAadhaarLast4', 'qrSecret',
 ];
 
 let failures = 0;

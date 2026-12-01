@@ -42,6 +42,7 @@ import {
   markUserSelectedCoupon,
 } from "@food/utils/autoCoupon"
 import CartAutoCouponBanner from "@food/components/user/CartAutoCouponBanner"
+import { clearHotelSession, getHotelSessionForRestaurant, getLiveLocation } from "@food/utils/hotelSession"
 import zoopSound from "@food/assets/audio/zomato_sms.mp3"
 const debugLog = (...args) => { }
 const debugWarn = (...args) => { }
@@ -108,6 +109,32 @@ const PREDEFINED_DELIVERY_INSTRUCTIONS = [
   { id: "avoid_calling", label: "Avoid calling", Icon: PhoneOff },
   { id: "avoid_bell", label: "Avoid ringing bell", Icon: BellOff },
 ]
+
+// Live GPS fix is only sent when a coupon is in play (hotel-only coupons are verified
+// by QR session or by the phone being inside the hotel). Cached briefly so repeated
+// pricing calls don't re-prompt / re-wait; failures resolve to null and never block.
+let cachedDeviceLocation = null
+const getCachedDeviceLocation = async () => {
+  const ttlMs = cachedDeviceLocation?.value ? 2 * 60 * 1000 : 30 * 1000
+  if (cachedDeviceLocation && Date.now() - cachedDeviceLocation.at < ttlMs) {
+    return cachedDeviceLocation.value
+  }
+  const value = await getLiveLocation()
+  cachedDeviceLocation = { value, at: Date.now() }
+  return value
+}
+
+/** Optional in-hotel fields for calculate / create order payloads. */
+const buildHotelOrderExtras = async (restaurantIds, couponCodeValue) => {
+  const extras = {}
+  const hotelSession = getHotelSessionForRestaurant(...(restaurantIds || []))
+  if (hotelSession?.token) extras.hotelSessionToken = hotelSession.token
+  if (couponCodeValue) {
+    const deviceLocation = await getCachedDeviceLocation()
+    if (deviceLocation) extras.deviceLocation = deviceLocation
+  }
+  return extras
+}
 
 const getConfiguredQuickDeliveryFee = (feeSettings = {}) => {
   const configured = Number(feeSettings?.quickDeliveryFee)
@@ -320,6 +347,10 @@ export default function Cart() {
   const [appliedCoupon, setAppliedCoupon] = useState(null)
   const [couponCode, setCouponCode] = useState("")
   const [manualCouponCode, setManualCouponCode] = useState("")
+  // Server reason a coupon was not applied (e.g. hotel-only coupon outside the hotel).
+  const [couponError, setCouponError] = useState("")
+  const [hotelSessionTick, setHotelSessionTick] = useState(0)
+  const [inHotel, setInHotel] = useState(null)
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState("razorpay")
   const [showPaymentSheet, setShowPaymentSheet] = useState(false)
   const [showAddressSheet, setShowAddressSheet] = useState(false)
@@ -792,6 +823,32 @@ export default function Cart() {
     ? (restaurantData?._id || restaurantData?.restaurantId || cart[0]?.restaurantId || null)
     : null
 
+  // Every id form this cart's restaurant may be known by (hotel session stores the Mongo _id).
+  const hotelRestaurantIds = [
+    restaurantData?._id,
+    restaurantData?.restaurantId,
+    restaurantId,
+    cart[0]?.restaurantId,
+  ]
+  const hotelSessionIdsKey = hotelRestaurantIds.filter(Boolean).map(String).join("|")
+  const hotelSession = useMemo(
+    () => getHotelSessionForRestaurant(...hotelSessionIdsKey.split("|")),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [hotelSessionIdsKey, hotelSessionTick],
+  )
+
+  useEffect(() => {
+    const onHotelSessionChanged = () => setHotelSessionTick((t) => t + 1)
+    window.addEventListener("hotelSessionChanged", onHotelSessionChanged)
+    return () => window.removeEventListener("hotelSessionChanged", onHotelSessionChanged)
+  }, [])
+
+  const handleExitHotelSession = () => {
+    clearHotelSession()
+    setInHotel(null)
+    setHotelSessionTick((t) => t + 1)
+  }
+
   // Stable restaurant ID for addons fetch (memoized to prevent dependency array issues)
   // Prefer restaurantData IDs (more reliable) over slug from cart
   const restaurantIdForAddons = useMemo(() => {
@@ -1227,10 +1284,19 @@ export default function Cart() {
           calculatePayload.scheduledAt = scheduledOrderAt.toISOString()
         }
 
+        Object.assign(
+          calculatePayload,
+          await buildHotelOrderExtras(hotelSessionIdsKey.split("|"), resolvedCouponCode),
+        )
+
         const response = await orderAPI.calculateOrder(calculatePayload)
 
         if (response?.data?.success && response?.data?.data?.pricing) {
           setPricing(response.data.data.pricing)
+          setInHotel(response.data.data.inHotel || null)
+          if (resolvedCouponCode) {
+            setCouponError(response.data.data.pricing.couponError || "")
+          }
 
           const resolvedItems = Array.isArray(response.data.data.items)
             ? response.data.data.items
@@ -1305,7 +1371,7 @@ export default function Cart() {
     }
 
     calculatePricing()
-  }, [cart, pricingAddress, appliedCoupon, couponCode, restaurantId, restaurantData, scheduledOrderAt, replaceCart, deliveryMode])
+  }, [cart, pricingAddress, appliedCoupon, couponCode, restaurantId, restaurantData, scheduledOrderAt, replaceCart, deliveryMode, hotelSessionIdsKey, hotelSessionTick])
 
   useEffect(() => {
     if (typeof window === "undefined") return
@@ -1485,6 +1551,8 @@ export default function Cart() {
     ? resolveDeliveryFeeGst(deliveryFee, effectivePricing.deliveryFeeGst)
     : computeDeliveryFeeGst(deliveryFee, feeSettings?.deliveryFeeGstRate)
   const quickDeliveryFee = effectivePricing.quickDeliveryFee || 0
+  // In-hotel orders: server waives the delivery fee and reports the waived amount.
+  const deliveryFeeWaived = Number(pricing?.deliveryFeeWaived) || 0
   const deliveryFeeBreakdown = effectivePricing.deliveryFeeBreakdown
   const displayDistanceKm = Number.isFinite(Number(deliveryFeeBreakdown?.distanceKm))
     ? Number(deliveryFeeBreakdown.distanceKm)
@@ -1778,14 +1846,18 @@ export default function Cart() {
           deliveryAddress: pricingAddress,
           couponCode: coupon.code,
           deliveryMode,
+          ...(await buildHotelOrderExtras(hotelRestaurantIds, coupon.code)),
         })
 
         const pricingData = response?.data?.data?.pricing
         if (!pricingData || !pricingData.appliedCoupon) {
-          toast.error("Coupon not applicable")
+          const reason = pricingData?.couponError || ""
+          setCouponError(reason)
+          toast.error(reason || "Coupon not applicable")
           return
         }
 
+        setCouponError("")
         setPricing(pricingData)
         setAppliedCoupon({ ...coupon, autoApplied: false })
         setCouponCode(coupon.code)
@@ -1845,6 +1917,7 @@ export default function Cart() {
         deliveryAddress: pricingAddress,
         couponCode: inputCode,
         deliveryMode,
+        ...(await buildHotelOrderExtras(hotelRestaurantIds, inputCode)),
       })
 
       const pricingData = response?.data?.data?.pricing
@@ -1854,11 +1927,18 @@ export default function Cart() {
       }
 
       if (!pricingData.appliedCoupon) {
-        toast.error("Invalid or unavailable coupon code")
+        if (pricingData.couponError) {
+          // Keep the typed code and explain why (shown in red under the coupon field).
+          setCouponError(pricingData.couponError)
+        } else {
+          setCouponError("")
+          toast.error("Invalid or unavailable coupon code")
+        }
         setCouponCode("")
         return
       }
 
+      setCouponError("")
       setPricing(pricingData)
       setCouponCode(inputCode)
       setAppliedCoupon(
@@ -1897,6 +1977,7 @@ export default function Cart() {
     setAppliedCoupon(null)
     setCouponCode("")
     setManualCouponCode("")
+    setCouponError("")
 
     // Recalculate pricing without coupon
     if (cart.length > 0 && hasSavedAddress) {
@@ -1920,6 +2001,7 @@ export default function Cart() {
           deliveryAddress: pricingAddress,
           couponCode: null,
           deliveryMode,
+          ...(await buildHotelOrderExtras(hotelRestaurantIds, null)),
         })
 
         if (response?.data?.success && response?.data?.data?.pricing) {
@@ -2164,6 +2246,8 @@ export default function Cart() {
       if (isScheduled) {
         calculatePayload.scheduledAt = new Date(`${scheduledDate}T${scheduledTime}:00`).toISOString()
       }
+      const hotelExtras = await buildHotelOrderExtras(hotelRestaurantIds, resolvedCouponCode)
+      Object.assign(calculatePayload, hotelExtras)
 
       let serverPricing = null
       try {
@@ -2183,6 +2267,14 @@ export default function Cart() {
       }
 
       setPricing(serverPricing)
+
+      // Hotel-only coupon that can't be used here: don't place the order silently without it.
+      if (resolvedCouponCode && serverPricing.couponError) {
+        setCouponError(serverPricing.couponError)
+        toast.error(serverPricing.couponError)
+        setIsPlacingOrder(false)
+        return
+      }
 
       const orderPricing = {
         subtotal: Number(serverPricing.subtotal) || subtotal,
@@ -2219,6 +2311,7 @@ export default function Cart() {
         // `useZone()` can return `null`. Zod expects string/undefined, not null.
         zoneId: zoneId || undefined,
         scheduledAt: isScheduled ? new Date(`${scheduledDate}T${scheduledTime}:00`).toISOString() : undefined,
+        ...hotelExtras,
       };
       // Log final order details (including paymentMethod for COD debugging)
       debugLog('?? FINAL: Sending order to backend with:', {
@@ -2512,6 +2605,30 @@ export default function Cart() {
           savings={itemDiscountAmount}
         />
 
+        {/* In-hotel (room / table QR) banner */}
+        {(hotelSession || inHotel) && (
+          <div className="bg-orange-50 dark:bg-orange-950/30 border-b border-orange-100 dark:border-orange-900/40 px-4 md:px-6 py-2">
+            <div className="max-w-3xl mx-auto flex items-center justify-between gap-3">
+              <p className="text-xs md:text-sm font-medium text-orange-800 dark:text-orange-200 min-w-0 truncate">
+                Ordering inside {hotelSession?.restaurantName || restaurantName || "the hotel"}
+                {(hotelSession?.spotLabel || inHotel?.spotLabel)
+                  ? ` · ${hotelSession?.spotLabel || inHotel?.spotLabel}`
+                  : ""}
+                {inHotel?.deliveredByHotelStaff ? " · delivered by hotel staff" : ""}
+              </p>
+              {hotelSession && (
+                <button
+                  type="button"
+                  onClick={handleExitHotelSession}
+                  className="text-xs font-semibold text-[#EB590E] underline shrink-0"
+                >
+                  exit
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Savings Banner */}
         {otherSavings > 0 && (
           <div className="bg-blue-100 dark:bg-blue-900/20 px-4 md:px-6 py-2 md:py-3 flex-shrink-0">
@@ -2762,6 +2879,9 @@ export default function Cart() {
                           ? `${availableCoupons.length} offer${availableCoupons.length > 1 ? "s" : ""} available`
                           : "Explore bank offers and coupons"}
                   </p>
+                  {couponError ? (
+                    <p className="text-xs mt-1 text-red-600 dark:text-red-400">{couponError}</p>
+                  ) : null}
                 </div>
                 <ChevronRight className="h-4 w-4 text-gray-400 shrink-0" />
               </button>
@@ -3059,6 +3179,14 @@ export default function Cart() {
                           </p>
                         )}
                       </div>
+                      {deliveryFeeWaived > 0 ? (
+                        <span className="shrink-0 whitespace-nowrap text-right font-semibold text-emerald-600">
+                          <span className="mr-1.5 font-normal text-gray-400 line-through">
+                            {RUPEE_SYMBOL}{deliveryFeeWaived.toFixed(2)}
+                          </span>
+                          FREE
+                        </span>
+                      ) : (
                       <span
                         className={`shrink-0 whitespace-nowrap text-right font-medium ${
                           deliveryFee === 0
@@ -3070,6 +3198,7 @@ export default function Cart() {
                           ? "FREE"
                           : `${RUPEE_SYMBOL}${getDeliveryFeeTotal(deliveryFee, deliveryFeeGst).toFixed(2)}`}
                       </span>
+                      )}
                     </div>
                     {quickDeliveryFee > 0 && (
                       <div className="flex justify-between text-sm font-semibold">
@@ -3593,7 +3722,10 @@ export default function Cart() {
                       <input
                         type="text"
                         value={manualCouponCode}
-                        onChange={(e) => setManualCouponCode(e.target.value.toUpperCase())}
+                        onChange={(e) => {
+                          setManualCouponCode(e.target.value.toUpperCase())
+                          if (couponError) setCouponError("")
+                        }}
                         placeholder="Enter coupon code"
                         className="flex-1 h-11 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-[#111111] px-3 text-sm text-gray-900 dark:text-gray-100 focus:outline-none focus:border-[#EB590E]"
                       />
@@ -3606,6 +3738,9 @@ export default function Cart() {
                         Apply
                       </button>
                     </div>
+                    {couponError ? (
+                      <p className="mt-2 text-xs text-red-600 dark:text-red-400">{couponError}</p>
+                    ) : null}
                   </div>
 
                   {loadingCoupons ? (

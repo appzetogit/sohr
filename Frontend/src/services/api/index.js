@@ -1149,6 +1149,29 @@ export const adminAPI = {
     apiClient.put("/food/admin/referral-settings", body ?? {}, {
       contextModule: "admin",
     }),
+  /** Per-order referral commission ledger. Params: { page, limit, status, from, to, referrerId } */
+  getReferralEarnings: (params) =>
+    apiClient.get("/food/admin/referral-earnings", { params, contextModule: "admin" }),
+
+  /** Merchant Program (hotel promos, merchant KYC, guest self-orders) */
+  getMerchantProgramSettings: () =>
+    apiClient.get("/food/admin/merchant-program/settings", { contextModule: "admin" }),
+  saveMerchantProgramSettings: (body) =>
+    apiClient.put("/food/admin/merchant-program/settings", body ?? {}, { contextModule: "admin" }),
+  /** Params: { status: submitted|approved|rejected|resubmit|not_submitted|all, search, page, limit } */
+  listMerchantKyc: (params) =>
+    apiClient.get("/food/admin/merchant-kyc", { params, contextModule: "admin" }),
+  getMerchantKyc: (restaurantId) =>
+    apiClient.get(`/food/admin/merchant-kyc/${restaurantId}`, { contextModule: "admin" }),
+  /** docType: pan | aadhaar | msme | agreement. Returns a Blob (image or PDF). */
+  getMerchantKycDocument: (restaurantId, docType) =>
+    apiClient.get(`/food/admin/merchant-kyc/${restaurantId}/documents/${docType}`, {
+      responseType: "blob",
+      contextModule: "admin",
+    }),
+  /** Body: { decision: approve|reject|resubmit, reason } */
+  decideMerchantKyc: (restaurantId, body) =>
+    apiClient.post(`/food/admin/merchant-kyc/${restaurantId}/decision`, body ?? {}, { contextModule: "admin" }),
 
   /** Safety / Emergency Reports (admin) */
   getSafetyEmergencyReports: (params) =>
@@ -1399,6 +1422,39 @@ export const restaurantAPI = {
   createMyOffer: (body) => apiClient.post("/food/restaurant/my-offers", body, { contextModule: "restaurant" }),
   deleteMyOffer: (id) => apiClient.delete(`/food/restaurant/my-offers/${id}`, { contextModule: "restaurant" }),
   updateMyOfferStatus: (id, status) => apiClient.patch(`/food/restaurant/my-offers/${id}/status`, { status }, { contextModule: "restaurant" }),
+
+  /** Merchant Program: what is enabled for this merchant (hotel, kyc, selfOrder). */
+  getMerchantProgram: () => apiClient.get("/food/restaurant/merchant/program", { contextModule: "restaurant" }),
+  getMyKyc: () => apiClient.get("/food/restaurant/merchant/kyc", { contextModule: "restaurant" }),
+  /** Body: { ownerName, ownerPanNumber, ownerAadhaarLast4, businessProofType, msmeUdyamNumber, agreementValidTill } */
+  saveMyKyc: (body) => apiClient.put("/food/restaurant/merchant/kyc", body ?? {}, { contextModule: "restaurant" }),
+  /** docType: pan | aadhaar | msme | agreement; file: JPG/PNG/WEBP/PDF */
+  uploadMyKycDocument: (docType, file) => {
+    const form = new FormData();
+    form.append("file", file);
+    return apiClient.post(`/food/restaurant/merchant/kyc/documents/${docType}`, form, {
+      headers: { "Content-Type": "multipart/form-data" },
+      contextModule: "restaurant",
+    });
+  },
+  getMyKycDocument: (docType) =>
+    apiClient.get(`/food/restaurant/merchant/kyc/documents/${docType}`, {
+      responseType: "blob",
+      contextModule: "restaurant",
+    }),
+  submitMyKyc: () => apiClient.post("/food/restaurant/merchant/kyc/submit", {}, { contextModule: "restaurant" }),
+  /** Hotel rooms / tables with printable QR (qrUrl). */
+  listHotelSpots: () => apiClient.get("/food/restaurant/merchant/hotel-spots", { contextModule: "restaurant" }),
+  /** Body: { label, type } or bulk { prefix, from, to, type } */
+  createHotelSpots: (body) => apiClient.post("/food/restaurant/merchant/hotel-spots", body ?? {}, { contextModule: "restaurant" }),
+  updateHotelSpot: (id, body) => apiClient.patch(`/food/restaurant/merchant/hotel-spots/${id}`, body ?? {}, { contextModule: "restaurant" }),
+  rotateHotelSpotQr: (id) => apiClient.post(`/food/restaurant/merchant/hotel-spots/${id}/rotate`, {}, { contextModule: "restaurant" }),
+  deleteHotelSpot: (id) => apiClient.delete(`/food/restaurant/merchant/hotel-spots/${id}`, { contextModule: "restaurant" }),
+  /** Guest (self) orders placed by the merchant inside its own hotel. */
+  getSelfOrderConfig: () => apiClient.get("/food/restaurant/merchant/self-orders/config", { contextModule: "restaurant" }),
+  listSelfOrders: (params) => apiClient.get("/food/restaurant/merchant/self-orders", { params, contextModule: "restaurant" }),
+  /** Body: { spotId, guestName, guestPhone, paymentMode, items: [{ itemId, quantity }], note } */
+  createSelfOrder: (body) => apiClient.post("/food/restaurant/merchant/self-orders", body ?? {}, { contextModule: "restaurant" }),
   /** Public Offers for users (global/selected restaurant) */
   getPublicOffers: (params = {}) => apiClient.get("/food/restaurant/offers", { params }),
   /** Backward-compat helper used by Cart: returns coupons array for an item by adapting public offers */
@@ -2526,6 +2582,12 @@ export const userAPI = {
   /** GET /food/user/referrals/details (Bearer USER) */
   getReferralDetails: () =>
     apiClient.get("/food/user/referrals/details", { contextModule: "user" }),
+  /** GET /food/user/referrals/earnings — per-order commission from referred friends' orders. */
+  getReferralEarnings: (params) =>
+    apiClient.get("/food/user/referrals/earnings", { params, contextModule: "user" }),
+  /** POST /food/user/hotel/session — exchange a scanned room/table QR ({ r, s, sig }) for a hotelSessionToken. */
+  startHotelSession: (body) =>
+    apiClient.post("/food/user/hotel/session", body ?? {}, { contextModule: "user" }),
   /** POST /food/user/wallet/topup/order (Bearer USER). Body: { amount } */
   createWalletTopupOrder: (amount) =>
     apiClient.post(
