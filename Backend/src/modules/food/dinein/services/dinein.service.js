@@ -353,8 +353,18 @@ export async function updateBookingForRestaurant(restaurantId, bookingId, body) 
     return presentBooking(b);
 }
 
+/** Ordering from the table seats the booking (again, if a paid bill had completed it). */
 export async function markBookingSeated(bookingId) {
-    await FoodTableBooking.updateOne({ _id: bookingId, status: 'booked' }, { $set: { status: 'seated' } });
+    await FoodTableBooking.updateOne(
+        { _id: bookingId, status: { $in: ['booked', 'completed'] } },
+        { $set: { status: 'seated' } }
+    );
+}
+
+/** The table's bill is paid: the visit is over and the table is free for others. */
+export async function markBookingCompleted(bookingId) {
+    if (!bookingId) return;
+    await FoodTableBooking.updateOne({ _id: bookingId, status: 'seated' }, { $set: { status: 'completed' } });
 }
 
 // ---------------------------------------------------------------- ordering inside the restaurant
@@ -401,7 +411,13 @@ export async function resolveDineInContext(userId, dto, restaurant) {
         restaurantId: restaurant._id
     }).lean();
     if (!booking) throw new ValidationError('Table booking not found');
-    if (!ACTIVE_BOOKING.includes(booking.status)) throw new ValidationError(`This table booking is ${booking.status}`);
+    // A completed booking can order another round while its slot lasts (it is
+    // completed when a bill is paid, not when the guests leave).
+    // ponytail: the reopened table is not re-checked against a booking made after it was freed.
+    const reopenable = booking.status === 'completed' && Date.now() <= new Date(booking.endAt).getTime();
+    if (!ACTIVE_BOOKING.includes(booking.status) && !reopenable) {
+        throw new ValidationError(`This table booking is ${booking.status}`);
+    }
     const now = Date.now();
     if (now < new Date(booking.startAt).getTime() - 30 * 60 * 1000 || now > new Date(booking.endAt).getTime() + 60 * 60 * 1000) {
         throw new ValidationError('You can order from your table only around your booking time');

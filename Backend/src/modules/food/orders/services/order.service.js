@@ -40,7 +40,7 @@ import {
   assertRestaurantOpenForOrdering,
   restaurantAsAddress,
 } from './order-pricing.service.js';
-import { resolveDineInContext, markBookingSeated } from '../../dinein/services/dinein.service.js';
+import { resolveDineInContext, markBookingSeated, markBookingCompleted } from '../../dinein/services/dinein.service.js';
 import { normalizeDeliveryAddress } from '../../shared/geo.utils.js';
 import * as dispatchService from './order-dispatch.service.js';
 import * as deliveryService from './order-delivery.service.js';
@@ -1825,6 +1825,12 @@ export async function updateOrderStatusRestaurant(
       (order.serviceType && order.serviceType !== "delivery")
     ) {
       runPostDeliveryHooks(order._id);
+    }
+    // Table bill paid: free the table and drop the booking off the customer's Home.
+    if (order.serviceType === "dine_in" && order.tableBookingId) {
+      await markBookingCompleted(order.tableBookingId).catch((err) =>
+        logger.warn(`table booking complete failed: ${err?.message || err}`),
+      );
     }
   }
 
