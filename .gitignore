@@ -11,3 +11,5 @@ SERVER_NOTES.md
 
 # Private KYC documents (never commit, never serve statically)
 private_uploads/
+config.bat
+node_modules
